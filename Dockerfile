@@ -8,8 +8,9 @@ COPY bot ./bot
 COPY models.json ./
 RUN pip install --no-cache-dir .
 
-# Непривилегированный пользователь
-RUN useradd -m botuser && mkdir -p /app/data && chown -R botuser:botuser /app
+# Непривилегированный пользователь с фиксированным uid (том data/ на хосте
+# даём этому же владельцу: chown 1000:1000)
+RUN useradd -m -u 1000 botuser && mkdir -p /app/data && chown -R botuser:botuser /app
 USER botuser
 VOLUME /app/data
 

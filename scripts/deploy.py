@@ -19,6 +19,11 @@ from pathlib import Path
 
 import paramiko
 
+# Windows-консоль (cp1251) падает на символах systemd-вывода — печатаем всё в utf-8
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 HOST = os.environ.get("DEPLOY_HOST", "2.27.207.76")
 USER = os.environ.get("DEPLOY_USER", "root")
 PASSWORD = os.environ["DEPLOY_PASSWORD"]
@@ -126,6 +131,8 @@ def main() -> None:
         total += upload(sftp, ROOT / f, f"{REMOTE}/{f}")
     with sftp.open(f"{REMOTE}/.env", "w") as fh:
         fh.write(ENV_CONTENT)
+    # том для SQLite и мастер-ключа: владелец = uid приложения в контейнере
+    run(ssh, f"mkdir -p {REMOTE}/data && chown 1000:1000 {REMOTE}/data")
     # страховка от CRLF, если файлы заливались с Windows
     run(ssh, f"sed -i 's/\\r$//' {REMOTE}/deploy/panel-tunnel.sh {REMOTE}/deploy/*.service 2>/dev/null || true",
         check=False, quiet=True)
@@ -138,7 +145,7 @@ def main() -> None:
 
     log("=== туннель панели ===")
     run(ssh, f"cp {REMOTE}/deploy/panel-tunnel.service /etc/systemd/system/telegram-ai-bot-tunnel.service")
-    run(ssh, "systemctl daemon-reload && systemctl enable --now telegram-ai-bot-tunnel")
+    run(ssh, "systemctl daemon-reload && systemctl enable telegram-ai-bot-tunnel && systemctl restart telegram-ai-bot-tunnel")
     log("ждём туннель 15с…")
     run(ssh, "sleep 15", timeout=30)
     url = ""

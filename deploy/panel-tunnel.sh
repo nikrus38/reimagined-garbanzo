@@ -11,9 +11,14 @@ while true; do
     echo "$line"
     U=$(echo "$line" | grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' | head -1)
     if [ -n "$U" ]; then
-      if curl -fsS "$BOT_LOCAL/internal/set-url?url=$U" >/dev/null; then
-        echo "[panel] кнопка меню обновлена -> $U"
-      fi
+      i=0
+      while [ $i -lt 10 ]; do
+        if curl -fsS "$BOT_LOCAL/internal/set-url?url=$U" >/dev/null; then
+          echo "[panel] кнопка меню обновлена -> $U"
+          break
+        fi
+        i=$((i+1)); sleep 3  # панель могла ещё не подняться
+      done
     fi
   done
   echo "[panel] туннель упал, перезапуск через 5с"
