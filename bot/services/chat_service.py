@@ -1,5 +1,12 @@
-"""Оркестрация ответа: выбор модели, авто-маршрутизация, стриминг, история, расходы."""
+"""Оркестрация ответа: выбор модели, авто-маршрутизация, стриминг, история, расходы.
+
+Индикатор «думает»: пока модель молчит, статус-сообщение живёт анимацией
+(⏳ Дума.. / Думаю…). Дальше по режиму:
+- стриминг: статус «превращается» в ответ ИИ (текст дописывается);
+- без стриминга: статус удаляется, ответ приходит новым сообщением от ИИ.
+"""
 import asyncio
+import contextlib
 import logging
 import time
 
@@ -18,6 +25,7 @@ log = logging.getLogger(__name__)
 
 TELEGRAM_LIMIT = 3800  # запас до жёсткого лимита 4096
 ANSWER_TIMEOUT_S = 300
+THINK_FRAMES = ("⏳ Думаю", "⏳ Думаю.", "⏳ Думаю..", "⏳ Думаю…")
 
 
 def _footer(model, in_tok: int, out_tok: int, cost: float) -> str:
@@ -33,6 +41,28 @@ def _regen_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🔄 Регенерировать", callback_data="rg")],
     ])
+
+
+def _start_thinking(status: Message, prefix: str):
+    """Анимация ожидания, пока модель не сказала первого слова."""
+    stop = asyncio.Event()
+
+    async def animate():
+        i = 0
+        while not stop.is_set():
+            with contextlib.suppress(TelegramBadRequest):
+                await status.edit_text(prefix + THINK_FRAMES[i % len(THINK_FRAMES)])
+            i += 1
+            with contextlib.suppress(TimeoutError, asyncio.TimeoutError):
+                await asyncio.wait_for(stop.wait(), timeout=3.0)
+
+    return stop, asyncio.create_task(animate())
+
+
+async def _stop_thinking(stop: asyncio.Event, anim: asyncio.Task) -> None:
+    stop.set()
+    with contextlib.suppress(Exception):
+        await asyncio.wait_for(anim, timeout=5)
 
 
 async def answer(
@@ -53,7 +83,7 @@ async def answer(
     # --- выбор модели ---
     model = catalog.find(s.get("current_model")) or first_usable(catalog.models, providers)
     if model is None:
-        await message.answer("Нет доступных моделей. Добавьте ключ в .env (см. /providers) и перезапустите бота.")
+        await message.answer("Нет доступных моделей. Добавьте ключ: /addkey <провайдер> <ключ> — или через .env (см. /providers).")
         return
 
     # --- фото: проверка возможности и авто-маршрутизация ---
@@ -106,23 +136,28 @@ async def answer(
         temperature=s["temperature"], max_tokens=s["max_tokens"] or None,
     )
 
-    # --- запрос ---
-    status = await message.answer(f"⏳ {extra_note}" if extra_note else "⏳ …")
+    # --- запрос (с анимацией «думает») ---
+    prefix = f"{extra_note} " if extra_note else ""
+    status = await message.answer(prefix + THINK_FRAMES[3])
+    stop, anim = _start_thinking(status, prefix)
     want_stream = s["streaming"] and provider.supports_stream
     try:
         async with asyncio.timeout(ANSWER_TIMEOUT_S):
             if want_stream:
-                buf, in_tok, out_tok = await _stream(status, provider, req)
+                buf, in_tok, out_tok = await _stream(status, provider, req, stop, anim)
             else:
                 result = await provider.chat(req)
                 buf, in_tok, out_tok = result.text, result.input_tokens, result.output_tokens
     except (ProviderError, TimeoutError, asyncio.TimeoutError) as e:
+        await _stop_thinking(stop, anim)
         await status.edit_text(f"⚠️ {e}" if str(e) else "⚠️ Ошибка провайдера, попробуйте ещё раз.")
         return
     except Exception as e:  # noqa: BLE001 - незнакомая ошибка тоже должна доходить до юзера
         log.exception("provider call failed")
+        await _stop_thinking(stop, anim)
         await status.edit_text(f"⚠️ {e.__class__.__name__}: {e}")
         return
+    await _stop_thinking(stop, anim)
 
     if not buf.strip():
         await status.edit_text("⚠️ Пустой ответ модели. Попробуйте другую: /model")
@@ -137,20 +172,30 @@ async def answer(
 
     # --- финальный ответ ---
     full = buf + ("\n\n" + _footer(model, in_tok, out_tok, cost) if in_tok or out_tok else "")
-    try:
-        await send_long(status, full, parse_mode="Markdown" if s["markdown"] else None,
-                        reply_markup=_regen_kb())
-    except TelegramBadRequest:
-        pass  # например, юзер удалил статус-сообщение; ответ уже потерян локально
+    parse_mode = "Markdown" if s["markdown"] else None
+    if want_stream:
+        # статус «превращается» в ответ ИИ
+        try:
+            await send_long(status, full, parse_mode=parse_mode, reply_markup=_regen_kb())
+        except TelegramBadRequest:
+            pass  # например, юзер удалил статус-сообщение
+    else:
+        # «думает» удаляется — ответ приходит новым сообщением
+        with contextlib.suppress(TelegramBadRequest):
+            await status.delete()
+        await send_long(None, full, parse_mode=parse_mode, reply_markup=_regen_kb(),
+                        bot=message.bot, chat_id=message.chat.id)
 
 
-async def _stream(status: Message, provider, req) -> tuple[str, int, int]:
+async def _stream(status: Message, provider, req, stop: asyncio.Event, anim: asyncio.Task):
     buf = ""
     in_tok = out_tok = 0
     last_edit = 0.0
     async for chunk in provider.chat_stream(req):
         if chunk.delta:
             buf += chunk.delta
+            if not stop.is_set():
+                await _stop_thinking(stop, anim)  # первое слово — гасим анимацию
             now = time.monotonic()
             if now - last_edit >= 2.0 and buf:
                 try:
@@ -160,4 +205,5 @@ async def _stream(status: Message, provider, req) -> tuple[str, int, int]:
                 last_edit = now
         if chunk.input_tokens or chunk.output_tokens:
             in_tok, out_tok = chunk.input_tokens, chunk.output_tokens
+    await _stop_thinking(stop, anim)
     return buf, in_tok, out_tok

@@ -32,3 +32,16 @@ def build_providers(cfg: Settings) -> dict[str, LLMProvider]:
     if cfg.opencode_enabled:
         providers["opencode"] = OpencodeProvider()
     return providers
+
+
+def make_provider(name: str, api_key: str) -> LLMProvider:
+    """Провайдер по имени + ключу (для /addkey: у этих вендоров фиксированный эндпоинт)."""
+    if name == "openai":
+        return OpenAICompatProvider("openai", api_key)
+    if name == "openrouter":
+        return OpenAICompatProvider("openrouter", api_key, base_url=OPENROUTER_BASE_URL)
+    if name == "anthropic":
+        return AnthropicProvider(api_key)
+    if name == "gemini":
+        return GeminiProvider(api_key)
+    raise ValueError(f"ключ через чат не поддерживается для: {name}")

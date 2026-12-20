@@ -34,13 +34,15 @@ async def _try_edit(msg: Message, text: str, parse_mode: str | None) -> bool:
         raise
 
 
-async def _try_send(bot: Bot, chat_id: int, text: str, parse_mode: str | None) -> Message:
+async def _try_send(bot: Bot, chat_id: int, text: str, parse_mode: str | None,
+                    reply_markup: InlineKeyboardMarkup | None = None) -> Message:
     try:
         return await bot.send_message(chat_id, text, parse_mode=parse_mode,
-                                      disable_web_page_preview=True)
+                                      disable_web_page_preview=True, reply_markup=reply_markup)
     except TelegramBadRequest as e:
         if "parse" in str(e).lower():
-            return await bot.send_message(chat_id, text, disable_web_page_preview=True)
+            return await bot.send_message(chat_id, text, disable_web_page_preview=True,
+                                          reply_markup=reply_markup)
         raise
 
 
@@ -73,7 +75,7 @@ async def send_long(
                 pass
         bot, chat_id = target.bot, target.chat.id
     elif bot is not None and chat_id is not None:
-        await _try_send(bot, chat_id, first + ("" if rest else ""), parse_mode)
+        await _try_send(bot, chat_id, first + ("" if rest else ""), parse_mode, reply_markup)
     else:
         return
 

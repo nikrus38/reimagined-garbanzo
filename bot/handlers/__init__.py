@@ -1,12 +1,13 @@
 """Роутеры хендлеров.
 
-Порядок важен: settings (FSM-перехват следующего сообщения) должен идти
-раньше chat, иначе системный промпт улетит в модель как обычный текст.
+Порядок важен: settings и keys (FSM/Command-перехваты) должны идти
+раньше chat, иначе служебные сообщения улетят в модель как обычный текст.
 """
-from . import chat, commands, media, models_cmd, providers_cmd, settings_cmd, usage_cmd
+from . import chat, commands, keys_cmd, media, models_cmd, providers_cmd, settings_cmd, usage_cmd
 
 ROUTERS = [
     settings_cmd.router,
+    keys_cmd.router,
     media.router,
     models_cmd.router,
     providers_cmd.router,

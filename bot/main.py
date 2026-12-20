@@ -1,5 +1,6 @@
 """Точка входа. Запуск: python -m bot.main (или docker compose up)."""
 import asyncio
+import contextlib
 import logging
 import os
 import sys
@@ -15,10 +16,13 @@ from .db.base import Base, make_engine, make_pool
 from .handlers import ROUTERS
 from .middlewares.auth import OwnerOnlyMiddleware
 from .middlewares.db import DbSessionMiddleware
-from .providers.registry import build_providers
+from .providers.registry import build_providers, make_provider
+from .services.panel import set_menu_button, start_panel
+from .services.secrets import load_keys
 
 COMMANDS: list[tuple[str, str]] = [
     ("start", "Статус бота"),
+    ("panel", "Панель управления"),
     ("new", "Новый диалог (очистить память)"),
     ("model", "Выбрать модель"),
     ("models", "Каталог моделей"),
@@ -29,6 +33,9 @@ COMMANDS: list[tuple[str, str]] = [
     ("budget", "Месячный лимит трат, $"),
     ("image", "Нарисовать картинку"),
     ("ocr", "Прочитать текст с фото"),
+    ("addkey", "Добавить API-ключ (сообщение удалю)"),
+    ("delkey", "Удалить API-ключ"),
+    ("keys", "Ключи (маскированные)"),
     ("providers", "Подключённые провайдеры"),
     ("usage", "Расходы за месяц"),
     ("balance", "Баланс OpenRouter"),
@@ -53,8 +60,18 @@ async def main() -> None:
         await conn.run_sync(Base.metadata.create_all)
     pool = make_pool(engine)
 
-    # Провайдеры и каталог моделей
+    # Провайдеры: env + чат-ключи (чат-ключи главнее)
     providers = build_providers(cfg)
+    async with pool() as session:
+        chat_keys = await load_keys(session)
+    for name, key in chat_keys.items():
+        try:
+            providers[name] = make_provider(name, key)
+            logging.info("провайдер %s включён ключом из чата", name)
+        except ValueError:
+            logging.warning("в БД лежит неподдерживаемый ключ %s — игнорирую", name)
+
+    # Каталог моделей
     models, warnings = await load_catalog(providers)
     catalog = CatalogStore(models, warnings)
     for w in warnings:
@@ -62,6 +79,7 @@ async def main() -> None:
 
     bot = Bot(cfg.bot_token)
     dp = Dispatcher()
+    dp["cfg"] = cfg
     dp["catalog"] = catalog
     dp["providers"] = providers
     dp.update.outer_middleware(OwnerOnlyMiddleware(cfg.owner_id))
@@ -69,7 +87,16 @@ async def main() -> None:
     for r in ROUTERS:
         dp.include_router(r)
 
+    # Мини-апп «Панель»: локальный aiohttp; наружу публикует cloudflared
+    panel_runner = await start_panel(cfg, bot, pool, catalog, providers)
+
     await bot.set_my_commands([BotCommand(command=c, description=d) for c, d in COMMANDS])
+    if cfg.panel_public_url:
+        await set_menu_button(bot, cfg.panel_public_url)
+        logging.info("кнопка меню «Панель» -> %s", cfg.panel_public_url)
+    else:
+        logging.info("панель ждёт туннель: запустите deploy/panel-tunnel.sh — кнопка меню появится сама")
+
     logging.info(
         "Бот запущен: %d моделей, провайдеры: %s",
         len(catalog), ", ".join(providers) or "нет",
@@ -77,6 +104,8 @@ async def main() -> None:
     try:
         await dp.start_polling(bot)
     finally:
+        with contextlib.suppress(Exception):
+            await panel_runner.cleanup()
         await bot.session.close()
         await engine.dispose()
 

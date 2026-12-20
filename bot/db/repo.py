@@ -42,6 +42,23 @@ async def set_setting(s: AsyncSession, key: str, value) -> None:
     await s.commit()
 
 
+async def get_setting(s: AsyncSession, key: str, default=None):
+    row = await s.get(SettingRow, key)
+    if row is None:
+        return default
+    try:
+        return json.loads(row.value)
+    except (ValueError, TypeError):
+        return default
+
+
+async def delete_setting(s: AsyncSession, key: str) -> None:
+    row = await s.get(SettingRow, key)
+    if row:
+        await s.delete(row)
+        await s.commit()
+
+
 # --- история ---
 
 async def add_message(s: AsyncSession, chat_id: int, role: str, content: str) -> None:

@@ -11,6 +11,12 @@ class Settings(BaseSettings):
     owner_id: int = 0
     db_path: str = "data/bot.db"
 
+    # Мини-апп «Панель» (Telegram Web App)
+    panel_port: int = 8080
+    # Стабильный HTTPS-URL, если есть домен. Без домена — пусто:
+    # cloudflared-туннель (deploy/panel-tunnel.sh) сообщит URL боту сам.
+    panel_public_url: str = ""
+
     # Провайдеры ИИ. Пустое значение = провайдер выключен.
     openai_api_key: str = ""
     openrouter_api_key: str = ""

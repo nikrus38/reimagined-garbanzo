@@ -1,7 +1,7 @@
 """Базовые команды: /start, /help, /new, /refresh."""
 from aiogram import Router
 from aiogram.filters import Command, CommandStart
-from aiogram.types import Message
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..catalog.loader import load_catalog
@@ -24,11 +24,16 @@ HELP = "\n".join([
     "/refresh — обновить каталог моделей",
     "",
     "Настройки:",
+    "/panel — панель управления (мини-апп)",
     "/settings — переключатели (фото, голос, стриминг, память…)",
     "/system — системный промпт",
     "/temp 0.3 — температура",
     "/tokens 2048 — максимум токенов ответа",
     "/budget 5 — месячный лимит трат ($)",
+    "",
+    "Ключи провайдеров:",
+    "/addkey openrouter <ключ> — добавить (сообщение с ключом удалю)",
+    "/keys — список (маскированный), /delkey <провайдер> — удалить",
     "",
     "Прочее:",
     "/new — начать диалог заново (очистить память)",
@@ -64,6 +69,25 @@ async def cmd_help(message: Message):
 async def cmd_new(message: Message, session: AsyncSession):
     await repo.clear_history(session, message.chat.id)
     await message.answer("🧹 Память диалога очищена. Начинаем заново.")
+
+
+@router.message(Command("panel"))
+async def cmd_panel(message: Message, session: AsyncSession):
+    """Мини-апп «Панель»: кнопка с web_app открывает её внутри Telegram."""
+    url = await repo.get_setting(session, "panel_url")
+    if url:
+        await message.answer(
+            "⚙️ Панель управления:",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="Открыть панель", web_app=WebAppInfo(url=url))],
+            ]),
+        )
+    else:
+        await message.answer(
+            "Панель ещё не опубликована.\n"
+            "На сервере запустите туннель: systemctl status telegram-ai-bot-tunnel\n"
+            "(или задайте PANEL_PUBLIC_URL в .env, если есть домен)."
+        )
 
 
 @router.message(Command("refresh"))

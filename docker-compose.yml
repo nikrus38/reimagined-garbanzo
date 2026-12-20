@@ -3,6 +3,11 @@ services:
     build: .
     env_file: .env
     volumes:
-      - ./data:/app/data   # SQLite-база переживает пересборки
-    restart: unless-stopped  # автоподъём после перезагрузки сервера
-    # opencode-интеграции на сервере обычно нет — держите OPENCODE_ENABLED=0
+      - ./data:/app/data   # SQLite-база и мастер-ключ переживают пересборки
+    ports:
+      # панель слушает только localhost хоста; наружу её публикует cloudflared
+      # (если смените PANEL_PORT — поменяйте и здесь)
+      - "127.0.0.1:8080:8080"
+    restart: unless-stopped   # автоподъём после перезагрузки сервера
+    security_opt:
+      - no-new-privileges:true

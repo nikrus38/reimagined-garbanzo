@@ -1,0 +1,21 @@
+# Туннель для мини-аппа «Панель» (Cloudflare quick tunnel, без домена).
+# Установка на сервере:
+#   sudo cp deploy/panel-tunnel.service /etc/systemd/system/telegram-ai-bot-tunnel.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now telegram-ai-bot-tunnel
+# Логи: journalctl -u telegram-ai-bot-tunnel -f
+
+[Unit]
+Description=Cloudflare quick tunnel for the bot panel
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+ExecStart=/bin/bash /opt/telegram-ai-bot/deploy/panel-tunnel.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
