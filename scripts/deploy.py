@@ -6,12 +6,12 @@
     .venv\\Scripts\\python.exe scripts\\deploy.py
 
 Что делает:
-  1. recon (OS, docker, cloudflared)
-  2. ставит docker/cloudflared при отсутствии
+  1. recon (OS, docker)
+  2. ставит docker при отсутствии
   3. заливает проект (SFTP) в /opt/telegram-ai-bot
   4. пишет .env из переменных
-  5. docker compose up -d --build + проверка логов
-  6. включает systemd-туннель панели, проверяет https URL
+  5. docker compose up -d --build + проверка статуса
+  6. зачищает туннель старой веб-панели, если остался (TMA удалена)
 """
 import os
 import sys

@@ -63,11 +63,11 @@ async def send_long(
     if target is not None:
         ok = False
         try:
-            ok = await _try_edit(target, first + ("" if rest else ""), parse_mode)
+            ok = await _try_edit(target, first, parse_mode)
         except TelegramBadRequest:
-            ok = await _try_edit(target, first + ("" if rest else ""), None)
+            ok = await _try_edit(target, first, None)
         if not ok:
-            await _try_edit(target, first + ("" if rest else ""), None)
+            await _try_edit(target, first, None)
         if reply_markup:
             try:
                 await target.edit_reply_markup(reply_markup=reply_markup)
@@ -75,7 +75,7 @@ async def send_long(
                 pass
         bot, chat_id = target.bot, target.chat.id
     elif bot is not None and chat_id is not None:
-        await _try_send(bot, chat_id, first + ("" if rest else ""), parse_mode, reply_markup)
+        await _try_send(bot, chat_id, first, parse_mode, reply_markup)
     else:
         return
 

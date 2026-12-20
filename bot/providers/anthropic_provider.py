@@ -48,6 +48,8 @@ class AnthropicProvider(LLMProvider):
             kw["system"] = system
         if req.temperature is not None:
             kw["temperature"] = req.temperature
+        if req.top_p is not None:
+            kw["top_p"] = req.top_p
         return kw
 
     async def chat(self, req: ChatRequest) -> ChatResult:

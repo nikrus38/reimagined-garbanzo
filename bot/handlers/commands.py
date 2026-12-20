@@ -34,7 +34,8 @@ HELP = "\n".join([
     "/keys — маскированный список · /delkey <имя> — удалить",
     "",
     "Прочее:",
-    "/new — очистить память · /image — картинка",
+    "/history — показать историю · /new — очистить память",
+    "/image — картинка · ответы можно 🔄 регенерировать и ▶️ продолжать",
     "/usage — расходы · /balance — баланс и «на сколько хватит»",
     "/providers — интеграции",
 ])
@@ -68,10 +69,27 @@ async def cmd_help(message: Message):
     await message.answer(HELP)
 
 
-@router.message(Command("new"))
+@router.message(Command("new", "reset"))
 async def cmd_new(message: Message, session: AsyncSession):
     await repo.clear_history(session, message.chat.id)
     await message.answer("🧹 Память диалога очищена. Начинаем заново.")
+
+
+@router.message(Command("history"))
+async def cmd_history(message: Message, session: AsyncSession):
+    """Последние сообщения диалога + лимит памяти."""
+    s = await repo.load_settings(session)
+    rows = await repo.get_history(session, message.chat.id, 12)
+    if not rows:
+        await message.answer("История пуста. Лимит памяти: /panel → 🎛 Параметры.")
+        return
+    lines = [f"📜 Последние {len(rows)} сообщений (помню последние {s['history_limit']}):", ""]
+    for r in rows:
+        who = "🧑" if r.role == "user" else "🤖"
+        text = r.content.replace("\n", " ")
+        lines.append(f"{who} {text[:80]}{'…' if len(text) > 80 else ''}")
+    lines.append("\n🧹 Очистить: /new")
+    await message.answer("\n".join(lines))
 
 
 @router.message(Command("refresh"))

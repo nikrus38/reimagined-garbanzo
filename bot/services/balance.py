@@ -59,6 +59,19 @@ def estimate(balance: float, model: ModelInfo, avg_in: int, avg_out: int) -> dic
     }
 
 
+def usage_month_text(rows: list) -> str:
+    """Текст отчёта «расходы за месяц» — один на /usage и панель."""
+    if not rows:
+        return "За этот месяц расходов ещё нет."
+    lines = ["💸 Расходы за месяц:"]
+    total = 0.0
+    for model, in_tok, out_tok, cost in sorted(rows, key=lambda r: -r[3]):
+        lines.append(f"· {model}: {in_tok}+{out_tok} ткн — ${cost:.4f}")
+        total += cost
+    lines.append(f"\nИтого: ${total:.4f}")
+    return "\n".join(lines)
+
+
 async def render_report(
     session: AsyncSession, catalog: CatalogStore, providers: dict, cfg: Settings
 ) -> str:
@@ -78,10 +91,13 @@ async def render_report(
         else:
             lines.append("OpenRouter: баланс недоступен (проверьте ключ: /keys)")
 
+    # траты группируются по vendor-префиксу slug'а: у Gemini это "google"
     spend = await repo.spend_by_vendor_month(session)
+    vendor_spend = {"openai": spend.get("openai", 0), "anthropic": spend.get("anthropic", 0),
+                    "gemini": spend.get("google", 0)}
     for vendor, title in (("openai", "OpenAI"), ("anthropic", "Anthropic"), ("gemini", "Google Gemini")):
         if vendor in providers:
-            lines.append(f"{title}: баланс API не отдаёт · через бота за месяц ${spend.get(vendor, 0):.2f}")
+            lines.append(f"{title}: баланс API не отдаёт · через бота за месяц ${vendor_spend[vendor]:.2f}")
     if "ollama" in providers:
         lines.append("Ollama: локально, бесплатно")
 

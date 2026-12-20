@@ -43,6 +43,8 @@ class OpenAICompatProvider(LLMProvider):
         # o-серия OpenAI отвергает temperature/max_tokens, но OpenRouter их прощает.
         if req.temperature is not None:
             kw["temperature"] = req.temperature
+        if req.top_p is not None:
+            kw["top_p"] = req.top_p
         if req.max_tokens:
             kw["max_tokens"] = req.max_tokens
         return kw

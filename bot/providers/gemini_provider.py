@@ -39,6 +39,8 @@ class GeminiProvider(LLMProvider):
             config["system_instruction"] = system
         if req.temperature is not None:
             config["temperature"] = req.temperature
+        if req.top_p is not None:
+            config["top_p"] = req.top_p
         if req.max_tokens:
             config["max_output_tokens"] = req.max_tokens
         return {"model": req.model, "contents": contents, "config": config or None}

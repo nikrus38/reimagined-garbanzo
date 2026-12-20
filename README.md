@@ -99,6 +99,7 @@ sudo systemctl daemon-reload && sudo systemctl enable --now telegram-ai-bot
 start - Статус бота
 panel - Панель управления
 new - Новый диалог (очистить память)
+history - Показать историю диалога
 model - Выбрать модель
 models - Каталог моделей
 settings - Панель управления
@@ -112,7 +113,7 @@ delkey - Удалить API-ключ
 keys - Ключи (маскированные)
 providers - Подключённые провайдеры
 usage - Расходы за месяц
-balance - Баланс OpenRouter
+balance - Баланс и на сколько хватит
 refresh - Обновить каталог моделей
 help - Справка
 ```

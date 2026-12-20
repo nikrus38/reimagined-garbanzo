@@ -27,6 +27,7 @@ class ChatRequest:
     model: str  # id модели в терминах провайдера
     messages: list[ChatMessage]
     temperature: float | None = None
+    top_p: float | None = None
     max_tokens: int | None = None
 
 

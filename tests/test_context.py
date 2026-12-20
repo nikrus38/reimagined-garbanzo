@@ -117,6 +117,7 @@ async def test_pipeline_db_to_wire(openai_mock, session):
     await repo.add_message(session, 1, "assistant", "Запомнил!")
     s = dict(DEFAULT_SETTINGS)
     s["system_prompt"] = "Ты помощник."
+    s["memory_facts"] = ["живу в Хельсинки"]
 
     history = await repo.get_history(session, 1, s["history_limit"])
     msgs = _build_messages(s, history, "Какой у меня любимый цвет?")
@@ -129,6 +130,7 @@ async def test_pipeline_db_to_wire(openai_mock, session):
     on_wire = [(m["role"], m["content"]) for m in payload["messages"]]
     assert on_wire == [
         ("system", "Ты помощник."),
+        ("system", "Факты о пользователе (учитывай всегда):\n— живу в Хельсинки"),
         ("user", "мой любимый цвет — синий"),
         ("assistant", "Запомнил!"),
         ("user", "Какой у меня любимый цвет?"),

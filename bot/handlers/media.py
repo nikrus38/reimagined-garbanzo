@@ -182,16 +182,16 @@ async def cmd_ocr(message: Message, bot: Bot, session: AsyncSession, catalog: Ca
     if not s["vision"]:
         await message.answer("📷 Обработка фото выключена. Панель → ⚙️ Функции")
         return
-    target = message if message.photo else (
-        message.reply_to_message if message.reply_to_message and message.reply_to_message.photo else None
-    )
-    if target is None or not target.photo:
-        await message.answer("Прикрепите фото к сообщению с /ocr или ответьте /ocr на фото.")
+    # /ocr — текстовая команда: фото может быть только в сообщении-ответе
+    target = message.reply_to_message if message.reply_to_message and message.reply_to_message.photo else None
+    if target is None:
+        await message.answer("Ответьте /ocr на фото (reply) — прочитаю с него текст.")
         return
     buf = await bot.download(target.photo[-1])
     b64 = base64.b64encode(buf.getvalue()).decode()
     await chat_service.answer(
         message, text=OCR_PROMPT, image_b64=b64, mime="image/jpeg",
+        save_label="🔍 извлечение текста с фото",
         catalog=catalog, providers=providers, session=session,
         extra_note="🔍 читаю текст с фото",
     )

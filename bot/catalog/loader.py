@@ -93,17 +93,24 @@ def from_curated(d: dict) -> ModelInfo:
 # Современные флагманские модели вендоров мультимодальны по умолчанию:
 # если модель пришла из нативного списка (её нет в OpenRouter-каталоге),
 # размечаем возможности по имени. models.json defaults переопределяют.
+# Точность важнее полноты: завышение отправит фото «слепой» модели.
 VENDOR_CAP_PATTERNS: dict[str, list] = {
     "openai": [
         (re.compile(r"^(gpt-4o|gpt-4\.1|gpt-5|gpt-6|chatgpt-4o)"), {"vision", "ocr", "tools"}),
-        (re.compile(r"^o[1-9]"), {"vision", "ocr", "tools", "reasoning"}),
+        # o-серия: базовые видят картинки и рассуждают…
+        (re.compile(r"^o[1-9](?!-?(mini|preview))"), {"vision", "ocr", "tools", "reasoning"}),
+        # …а -mini/-preview — только рассуждают, картинок не принимают
+        (re.compile(r"^o[1-9]-?(mini|preview)"), {"reasoning"}),
     ],
     "anthropic": [
-        (re.compile(r"^claude"), {"vision", "ocr", "tools"}),
+        # claude-3 и новее (включая именные серии sonnet/opus/haiku ≥3.5);
+        # claude-2 / claude-instant картинок не видят
+        (re.compile(r"^claude-([3-9]|sonnet|opus|haiku|fable)"), {"vision", "ocr", "tools"}),
     ],
     "google": [
-        (re.compile(r"^(gemini|gemma)"), {"vision", "ocr", "tools"}),
-        (re.compile(r"^gemini"), {"audio_input"}),
+        (re.compile(r"^gemini"), {"vision", "ocr", "tools", "audio_input"}),
+        # gemma-3 мультимодальна; gemma/gemma-2 — только текст
+        (re.compile(r"^gemma-?3"), {"vision", "ocr"}),
     ],
 }
 

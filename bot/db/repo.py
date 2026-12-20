@@ -19,6 +19,7 @@ DEFAULT_SETTINGS: dict = {
     "auto_route": True,      # авто-подмена модели под задачу (фото -> vision-модель)
     "budget_usd": 0.0,       # месячный лимит трат; 0 = без лимита
     "temperature": 0.7,
+    "top_p": 1.0,            # 1.0 = не отправлять провайдеру
     "max_tokens": 0,         # 0 = дефолт провайдера
     "system_prompt": "",
     "history_limit": 20,     # сколько последних сообщений помнить
@@ -102,6 +103,20 @@ async def last_user_text(s: AsyncSession, chat_id: int) -> str | None:
     )
     row = res.scalar_one_or_none()
     return row.content if row else None
+
+
+async def pop_last_user(s: AsyncSession, chat_id: int) -> MessageRow | None:
+    """Удаляет последний user-ряд (для «Регенерировать»: текст вернётся текущим сообщением,
+    иначе он продублируется в запросе — раз из истории, раз как новое сообщение)."""
+    res = await s.execute(
+        select(MessageRow).where(MessageRow.chat_id == chat_id, MessageRow.role == "user")
+        .order_by(MessageRow.id.desc()).limit(1)
+    )
+    row = res.scalar_one_or_none()
+    if row:
+        await s.delete(row)
+        await s.commit()
+    return row
 
 
 # --- расходы ---

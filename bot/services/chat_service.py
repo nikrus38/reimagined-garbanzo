@@ -50,7 +50,8 @@ def _footer(model, in_tok: int, out_tok: int, cost: float) -> str:
 
 def _regen_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🔄 Регенерировать", callback_data="rg")],
+        [InlineKeyboardButton(text="🔄 Регенерировать", callback_data="rg"),
+         InlineKeyboardButton(text="▶️ Продолжить", callback_data="cont")],
     ])
 
 
@@ -150,8 +151,13 @@ async def answer(
     session,
     extra_note: str | None = None,
     save_user: bool = True,
+    save_label: str | None = None,
 ) -> None:
-    """Полный цикл: настройки -> модель -> запрос -> ответ + история + расходы."""
+    """Полный цикл: настройки -> модель -> запрос -> ответ + история + расходы.
+
+    save_label — что записать в историю вместо служебного text
+    (например, «🔍 извлечение текста с фото» вместо самого промпта).
+    """
     s = await repo.load_settings(session)
     chat_id = message.chat.id
 
@@ -205,6 +211,8 @@ async def answer(
     status = await message.answer(prefix + THINK_FRAMES[3], reply_markup=_stop_kb())
     stop_gen = asyncio.Event()
     STOP_EVENTS[chat_id] = stop_gen
+    # shortcut: при двух одновременных генерациях в одном чате кнопка «Стоп»
+    # отменяет последнюю; для личного бота не усложняем.
     stop_anim, anim = _start_thinking(status, prefix)
 
     buf = ""
@@ -219,7 +227,9 @@ async def answer(
             provider, api_model = routed
             req = ChatRequest(
                 model=api_model, messages=msgs,
-                temperature=s["temperature"], max_tokens=s["max_tokens"] or None,
+                temperature=s["temperature"],
+                top_p=(s["top_p"] if s.get("top_p") and s["top_p"] != 1.0 else None),
+                max_tokens=s["max_tokens"] or None,
             )
             want_stream = s["streaming"] and provider.supports_stream
             try:
@@ -255,7 +265,9 @@ async def answer(
             await status.edit_text("⏹ Остановлено")
         return
     finally:
-        STOP_EVENTS.pop(chat_id, None)
+        # снимаем только СВОЙ event, чтобы не стереть более новую генерацию
+        if STOP_EVENTS.get(chat_id) is stop_gen:
+            STOP_EVENTS.pop(chat_id, None)
 
     await _stop_thinking(stop_anim, anim)
 
@@ -268,7 +280,7 @@ async def answer(
     cost = cost_usd(model, in_tok, out_tok)
     await repo.add_usage(session, model.slug, in_tok, out_tok, cost)
     if save_user:
-        await repo.add_message(session, chat_id, "user", text + (" [фото]" if image_b64 else ""))
+        await repo.add_message(session, chat_id, "user", save_label or (text + (" [фото]" if image_b64 else "")))
     await repo.add_message(session, chat_id, "assistant", buf)
 
     # --- финальный ответ ---

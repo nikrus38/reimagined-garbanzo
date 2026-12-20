@@ -61,6 +61,19 @@ async def test_last_user_text(session):
     assert await repo.last_user_text(session, 1) == "вопрос [фото]"
 
 
+async def test_pop_last_user(session):
+    await repo.add_message(session, 1, "user", "вопрос1")
+    await repo.add_message(session, 1, "assistant", "ответ1")
+    await repo.add_message(session, 1, "user", "вопрос2")
+
+    popped = await repo.pop_last_user(session, 1)
+    assert popped is not None and popped.content == "вопрос2"
+    # вопрос1 и ответ остались, вопрос2 удалён (регенерация вернёт его текущим сообщением)
+    rows = await repo.get_history(session, 1, 10)
+    assert [r.content for r in rows] == ["вопрос1", "ответ1"]
+    assert await repo.pop_last_user(session, 999) is None
+
+
 async def test_usage_sums(session):
     await repo.add_usage(session, "openai/gpt-4o", 100, 200, 0.01)
     await repo.add_usage(session, "openai/gpt-4o", 50, 50, 0.005)

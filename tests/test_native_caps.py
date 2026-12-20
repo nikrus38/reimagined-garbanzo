@@ -25,7 +25,10 @@ def test_openai_native_caps():
 
 def test_openai_reasoning_series():
     caps = set(_native_caps("openai", "o3-mini"))
-    assert Capability.REASONING in caps and Capability.VISION in caps
+    assert Capability.REASONING in caps
+    assert Capability.VISION not in caps  # o3-mini рассуждает, но картинок не видит
+    base = set(_native_caps("openai", "o3"))
+    assert Capability.REASONING in base and Capability.VISION in base
 
 
 def test_anthropic_native_caps():
@@ -41,6 +44,31 @@ def test_google_native_caps():
 def test_unknown_vendor_plain_text():
     caps = set(_native_caps("ollama", "some-unknown-model"))
     assert caps == {Capability.TEXT, Capability.STREAMING}
+
+
+def test_anthropic_old_claude_is_not_vision():
+    # claude-2 и claude-instant картинок не видят — эвристика не должна их размечать
+    assert Capability.VISION not in set(_native_caps("anthropic", "claude-2-1"))
+    assert Capability.VISION not in set(_native_caps("anthropic", "claude-instant-1"))
+    assert Capability.VISION not in set(_native_caps("anthropic", "claude-2.1"))
+
+
+def test_anthropic_modern_claude_is_vision():
+    assert Capability.VISION in set(_native_caps("anthropic", "claude-3-haiku"))
+    assert Capability.VISION in set(_native_caps("anthropic", "claude-sonnet-4-5"))
+
+
+def test_openai_mini_and_preview_not_vision():
+    assert Capability.VISION not in set(_native_caps("openai", "o1-mini"))
+    assert Capability.VISION not in set(_native_caps("openai", "o1-preview"))
+    assert Capability.VISION not in set(_native_caps("openai", "o3-mini"))
+    assert Capability.VISION in set(_native_caps("openai", "o3"))
+
+
+def test_gemma_old_is_text_only():
+    assert Capability.VISION not in set(_native_caps("google", "gemma-2-2b"))
+    assert Capability.VISION not in set(_native_caps("google", "gemma-7b"))
+    assert Capability.VISION in set(_native_caps("google", "gemma-3-4b"))
 
 
 # --- Ollama /api/tags ---

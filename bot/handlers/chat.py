@@ -21,9 +21,12 @@ router = Router(name="chat")
 async def on_photo(message: Message, bot: Bot, session: AsyncSession, catalog: CatalogStore, providers: dict):
     buf = await bot.download(message.photo[-1])
     b64 = base64.b64encode(buf.getvalue()).decode()
+    caption = message.caption or ""
     await chat_service.answer(
         message,
-        text=message.caption or "Опиши, что на изображении.",
+        text=caption or "Опиши, что на изображении.",
+        # в историю — слова пользователя (или нейтральная метка), не служебный промпт
+        save_label=caption or "📷 [фото без подписи]",
         image_b64=b64, mime="image/jpeg",
         catalog=catalog, providers=providers, session=session,
     )
@@ -75,14 +78,29 @@ async def on_regenerate(cb: CallbackQuery, session: AsyncSession, catalog: Catal
         return
     chat_id = cb.message.chat.id
     await repo.pop_last_reply(session, chat_id)
-    text = await repo.last_user_text(session, chat_id)
-    if not text:
+    # удаляем и user-ряд: его текст вернётся текущим сообщением,
+    # иначе модель увидела бы его дважды (из истории + как новое)
+    user_row = await repo.pop_last_user(session, chat_id)
+    if not user_row:
         await cb.message.answer("Контекст потерян — просто напишите сообщение заново.")
         return
     # Фото в регенерации не восстанавливаем: история хранит только текст.
     await chat_service.answer(
-        cb.message, text=text.removesuffix(" [фото]"), save_user=False,
+        cb.message, text=user_row.content.removesuffix(" [фото]"),
         catalog=catalog, providers=providers, session=session,
+    )
+
+
+@router.callback_query(F.data == "cont")
+async def on_continue(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStore, providers: dict):
+    """▶️ Продолжить: модель видит историю и дописывает ответ."""
+    await cb.answer()
+    if not cb.message:
+        return
+    await chat_service.answer(
+        cb.message, text="Продолжи с того места, где остановился.",
+        catalog=catalog, providers=providers, session=session,
+        save_label="▶️ продолжение ответа",
     )
 
 

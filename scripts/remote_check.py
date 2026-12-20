@@ -1,9 +1,8 @@
-"""Диагностика сервера после деплоя: контейнер, панель, туннель-юнит."""
+"""Диагностика сервера после деплоя: контейнер, логи бота, версия."""
 import os
 import sys
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 import paramiko  # noqa: E402
 
@@ -30,13 +29,7 @@ ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
 ssh.connect(HOST, username=USER, password=PASSWORD, look_for_keys=False, allow_agent=False, timeout=25)
 
 run(ssh, f"cd {REMOTE} && docker compose ps --format 'table {{{{.Name}}}}\\t{{{{.Status}}}}'")
-run(ssh, f"cd {REMOTE} && docker compose logs --tail 40 bot")
-run(ssh, "curl -fsS http://127.0.0.1:8080/healthz || echo PANEL_DOWN")
-run(ssh, "systemctl status telegram-ai-bot-tunnel -l --no-pager || true")
-run(ssh, "journalctl -u telegram-ai-bot-tunnel -n 40 --no-pager || true")
-run(ssh, "cat /etc/systemd/system/telegram-ai-bot-tunnel.service")
-run(ssh, "cat -A /opt/telegram-ai-bot/deploy/panel-tunnel.sh | head -6")
-run(ssh, "ls -la /opt/telegram-ai-bot/deploy/ /usr/local/bin/cloudflared")
-run(ssh, "systemctl is-active docker; systemctl is-enabled telegram-ai-bot-tunnel || true")
+run(ssh, f"cd {REMOTE} && docker compose logs --tail 30 bot")
+run(ssh, "systemctl is-active docker; df -h / | tail -1")
 ssh.close()
 print("\n=== done ===")
