@@ -134,3 +134,33 @@ async def usage_month(s: AsyncSession) -> list[tuple[str, int, int, float]]:
         ).where(UsageRow.created_at >= _month_start()).group_by(UsageRow.model)
     )
     return [(r[0], int(r[1]), int(r[2]), float(r[3])) for r in res.all()]
+
+
+async def spend_by_vendor_month(s: AsyncSession) -> dict[str, float]:
+    """Расход за месяц по вендорам (префикс slug'а: openai/anthropic/google/...)."""
+    res = await s.execute(
+        select(UsageRow.model, func.coalesce(func.sum(UsageRow.cost_usd), 0.0))
+        .where(UsageRow.created_at >= _month_start()).group_by(UsageRow.model)
+    )
+    out: dict[str, float] = {}
+    for slug, cost in res.all():
+        vendor = slug.split("/", 1)[0]
+        out[vendor] = out.get(vendor, 0.0) + float(cost)
+    return out
+
+
+async def usage_avg(s: AsyncSession, model: str, limit: int = 50) -> tuple[int, int, int]:
+    """(средние входные, средние выходные, сколько запросов) — по последним `limit`."""
+    res = await s.execute(
+        select(UsageRow.input_tokens, UsageRow.output_tokens)
+        .where(UsageRow.model == model)
+        .order_by(UsageRow.id.desc()).limit(limit)
+    )
+    data = res.all()
+    if not data:
+        return 0, 0, 0
+    return (
+        sum(r[0] for r in data) // len(data),
+        sum(r[1] for r in data) // len(data),
+        len(data),
+    )

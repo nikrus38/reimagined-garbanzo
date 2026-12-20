@@ -1,15 +1,15 @@
-"""Расходы: /usage (месяц, по моделям) и /balance (кредиты OpenRouter)."""
-import httpx
+"""Расходы: /usage (месяц, по моделям) и /balance (балансы + запас хода)."""
 from aiogram import Router
 from aiogram.filters import Command
 from aiogram.types import Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..catalog.store import CatalogStore
+from ..config import Settings
 from ..db import repo
+from ..services.balance import render_report
 
 router = Router(name="usage")
-
-OPENROUTER_CREDITS_URL = "https://openrouter.ai/api/v1/credits"
 
 
 @router.message(Command("usage"))
@@ -28,24 +28,7 @@ async def cmd_usage(message: Message, session: AsyncSession):
 
 
 @router.message(Command("balance"))
-async def cmd_balance(message: Message, providers: dict):
-    if "openrouter" not in providers:
-        await message.answer("Баланс OpenRouter: нужен OPENROUTER_API_KEY в .env.")
-        return
-    try:
-        async with httpx.AsyncClient(timeout=10) as http:
-            resp = await http.get(
-                OPENROUTER_CREDITS_URL,
-                headers={"Authorization": f"Bearer {providers['openrouter'].client.api_key}"},
-            )
-            resp.raise_for_status()
-            data = resp.json().get("data", {})
-    except Exception as e:  # noqa: BLE001
-        await message.answer(f"Не удалось получить баланс: {e.__class__.__name__}")
-        return
-    total = data.get("total_credits")
-    used = data.get("total_usage")
-    if total is None:
-        await message.answer("OpenRouter не вернул данные о балансе.")
-        return
-    await message.answer(f"💰 OpenRouter: куплено ${float(total):.2f}, потрачено ${float(used or 0):.2f}")
+async def cmd_balance(message: Message, session: AsyncSession, catalog: CatalogStore,
+                      providers: dict, cfg: Settings):
+    """Баланс ключей + на сколько хватит текущей модели."""
+    await message.answer(await render_report(session, catalog, providers, cfg))

@@ -485,6 +485,7 @@ def _keys_kb(chat_keys: dict) -> InlineKeyboardMarkup:
             add = []
     if add:
         rows.append(add)
+    rows.append([_b("💰 Баланс и запас хода", "pnl:balance")])
     if chat_keys:
         rows.append([_b("🗑 Удалить…", "ky:delview")])
     rows.append([_b("◀️ Панель", "pnl:main")])
@@ -580,6 +581,17 @@ async def cb_del_key(cb: CallbackQuery, session: AsyncSession, catalog: CatalogS
     await _rebuild(session, catalog, providers, cfg)
     await cb.answer(f"Ключ {name} удалён")
     await _edit_keys(cb, session, providers, cfg)
+
+
+@router.callback_query(F.data == "pnl:balance")
+async def cb_balance_view(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStore,
+                          providers: dict, cfg: Settings):
+    from ..services.balance import render_report
+    await cb.answer("Считаю…")
+    text = await render_report(session, catalog, providers, cfg)
+    if cb.message:
+        with contextlib.suppress(Exception):
+            await cb.message.edit_text(text, reply_markup=_back_kb("pnl:keys"))
 
 
 # --- память и расходы ---
