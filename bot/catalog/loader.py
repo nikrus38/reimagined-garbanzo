@@ -8,6 +8,7 @@
 """
 import json
 import logging
+import re
 from pathlib import Path
 
 import httpx
@@ -87,6 +88,66 @@ def from_curated(d: dict) -> ModelInfo:
     )
 
 
+# --- определение «видит ли модель картинки» для нативных списков ---
+
+# Современные флагманские модели вендоров мультимодальны по умолчанию:
+# если модель пришла из нативного списка (её нет в OpenRouter-каталоге),
+# размечаем возможности по имени. models.json defaults переопределяют.
+VENDOR_CAP_PATTERNS: dict[str, list] = {
+    "openai": [
+        (re.compile(r"^(gpt-4o|gpt-4\.1|gpt-5|gpt-6|chatgpt-4o)"), {"vision", "ocr", "tools"}),
+        (re.compile(r"^o[1-9]"), {"vision", "ocr", "tools", "reasoning"}),
+    ],
+    "anthropic": [
+        (re.compile(r"^claude"), {"vision", "ocr", "tools"}),
+    ],
+    "google": [
+        (re.compile(r"^(gemini|gemma)"), {"vision", "ocr", "tools"}),
+        (re.compile(r"^gemini"), {"audio_input"}),
+    ],
+}
+
+
+def _native_caps(vendor: str, model_id: str) -> list[str]:
+    """Эвристика возможностей для модели из нативного списка (чистая функция)."""
+    caps = {"text", "streaming"}
+    for pattern, extra in VENDOR_CAP_PATTERNS.get(vendor, []):
+        if pattern.match(model_id):
+            caps |= extra
+    return sorted(caps)
+
+
+def _vision_names_from_tags(data: dict) -> set[str]:
+    """Ollama /api/tags -> имена vision-моделей.
+
+    Ollama сообщает модальности: capabilities=["vision"] (новые версии)
+    или семейство "clip" в details.families (старые).
+    """
+    out: set[str] = set()
+    for m in data.get("models", []):
+        name = m.get("name", "")
+        caps = m.get("capabilities") or []
+        families = (m.get("details") or {}).get("families") or []
+        if "vision" in caps or "clip" in families:
+            out.add(name)
+            out.add(name.split(":")[0])
+    return out
+
+
+async def _ollama_vision_ids(provider) -> set[str]:
+    """Спрашивает нативный Ollama API, какие локальные модели видят картинки
+    (OpenAI-совместимый /v1/models модальности не отдаёт)."""
+    base = str(provider.client.base_url).rstrip("/")
+    root = base.removesuffix("/v1")
+    try:
+        async with httpx.AsyncClient(timeout=10) as http:
+            resp = await http.get(f"{root}/api/tags")
+            resp.raise_for_status()
+            return _vision_names_from_tags(resp.json())
+    except Exception:  # noqa: BLE001 - нет ответа = считаем модели текстовыми
+        return set()
+
+
 def load_curated() -> tuple[list[ModelInfo], dict[str, dict]]:
     """(модели-пол, словарь-оверрайды для нативных добавлений)."""
     if not MODELS_JSON.exists():
@@ -118,6 +179,11 @@ async def load_catalog(providers: dict[str, LLMProvider]) -> tuple[list[ModelInf
         log.warning("openrouter catalog fetch failed: %s", e)
 
     # Нативные списки: добавляют то, чего нет в OpenRouter-каталоге.
+    # Узнаём у Ollama, какие локальные модели видят картинки.
+    ollama_vision: set[str] = set()
+    if providers.get("ollama"):
+        ollama_vision = await _ollama_vision_ids(providers["ollama"])
+
     for pname, vendor in VENDOR_BY_PROVIDER.items():
         provider = providers.get(pname)
         if provider is None:
@@ -134,8 +200,15 @@ async def load_catalog(providers: dict[str, LLMProvider]) -> tuple[list[ModelInf
             slug = f"{vendor}/{mid}"
             if slug in models:
                 continue
-            m = from_curated({"slug": slug, "name": mid, **defaults.get(slug, {})})
-            models[slug] = m
+            d = {"slug": slug, "name": mid, **defaults.get(slug, {})}
+            if "capabilities" not in d:
+                base_name = mid.split(":")[0]
+                if vendor == "ollama" and (mid in ollama_vision or base_name in ollama_vision):
+                    # локальная vision-модель (llava и т.п.)
+                    d["capabilities"] = ["vision", "ocr", "streaming"]
+                else:
+                    d["capabilities"] = _native_caps(vendor, mid)
+            models[slug] = from_curated(d)
 
     # Compat-провайдер: свой префикс.
     compat = [p for n, p in providers.items() if n not in VENDOR_BY_PROVIDER and n != "opencode" and n != "openrouter"]
