@@ -43,6 +43,27 @@ def _regen_kb() -> InlineKeyboardMarkup:
     ])
 
 
+def _build_messages(
+    s: dict, history_rows, text: str, image_b64: str | None = None, mime: str = "image/jpeg"
+) -> list[ChatMessage]:
+    """Контекст запроса: системный промпт + история + текущее сообщение.
+
+    История хранит только текст (фото отмечаются маркером « [фото]»),
+    поэтому контекст не распухает от картинок.
+    """
+    msgs: list[ChatMessage] = []
+    if s["system_prompt"]:
+        msgs.append(ChatMessage("system", [Part(text=s["system_prompt"])]))
+    if s["memory"]:
+        for row in history_rows:
+            msgs.append(ChatMessage(row.role, [Part(text=row.content)]))
+    parts = [Part(text=text)]
+    if image_b64:
+        parts.append(Part(kind="image", image_b64=image_b64, mime=mime))
+    msgs.append(ChatMessage("user", parts))
+    return msgs
+
+
 def _start_thinking(status: Message, prefix: str):
     """Анимация ожидания, пока модель не сказала первого слова."""
     stop = asyncio.Event()
@@ -119,17 +140,11 @@ async def answer(
         return
     provider, api_model = routed
 
-    # --- сборка сообщений ---
-    msgs: list[ChatMessage] = []
-    if s["system_prompt"]:
-        msgs.append(ChatMessage("system", [Part(text=s["system_prompt"])]))
-    if s["memory"]:
-        for row in await repo.get_history(session, message.chat.id, s["history_limit"]):
-            msgs.append(ChatMessage(row.role, [Part(text=row.content)]))
-    parts = [Part(text=text)]
-    if image_b64:
-        parts.append(Part(kind="image", image_b64=image_b64, mime=mime))
-    msgs.append(ChatMessage("user", parts))
+    # --- сборка контекста ---
+    history_rows = (
+        await repo.get_history(session, message.chat.id, s["history_limit"]) if s["memory"] else []
+    )
+    msgs = _build_messages(s, history_rows, text, image_b64, mime)
 
     req = ChatRequest(
         model=api_model, messages=msgs,
