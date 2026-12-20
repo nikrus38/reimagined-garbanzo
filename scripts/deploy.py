@@ -126,6 +126,9 @@ def main() -> None:
         total += upload(sftp, ROOT / f, f"{REMOTE}/{f}")
     with sftp.open(f"{REMOTE}/.env", "w") as fh:
         fh.write(ENV_CONTENT)
+    # страховка от CRLF, если файлы заливались с Windows
+    run(ssh, f"sed -i 's/\\r$//' {REMOTE}/deploy/panel-tunnel.sh {REMOTE}/deploy/*.service 2>/dev/null || true",
+        check=False, quiet=True)
     log(f"залито файлов: {total}")
 
     log("=== docker compose up ===")
