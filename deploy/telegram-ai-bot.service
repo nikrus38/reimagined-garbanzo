@@ -1,0 +1,24 @@
+# Альтернатива Docker: systemd-сервис на VPS.
+# Установка:
+#   sudo cp deploy/telegram-ai-bot.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now telegram-ai-bot
+# Логи: journalctl -u telegram-ai-bot -f
+
+[Unit]
+Description=Personal Telegram AI bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Подставьте своего пользователя и путь к проекту
+User=botuser
+WorkingDirectory=/opt/telegram-ai-bot
+EnvironmentFile=/opt/telegram-ai-bot/.env
+ExecStart=/opt/telegram-ai-bot/.venv/bin/python -m bot.main
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

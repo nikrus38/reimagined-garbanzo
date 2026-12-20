@@ -1,0 +1,31 @@
+"""Конфигурация из .env (см. .env.example)."""
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    bot_token: str = ""
+    owner_id: int = 0
+    db_path: str = "data/bot.db"
+
+    # Провайдеры ИИ. Пустое значение = провайдер выключен.
+    openai_api_key: str = ""
+    openrouter_api_key: str = ""
+    anthropic_api_key: str = ""
+    gemini_api_key: str = ""
+    ollama_base_url: str = ""
+
+    # Любой OpenAI-совместимый провайдер (DeepSeek, Groq, Together, ...).
+    compat_name: str = ""
+    compat_base_url: str = ""
+    compat_api_key: str = ""
+
+    opencode_enabled: bool = False
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

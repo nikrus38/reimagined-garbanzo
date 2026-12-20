@@ -1,0 +1,22 @@
+{
+  "_comment": "Офлайн-пол каталога и оверрайды. Живые данные OpenRouter при старте перезаписывают цены/возможности. costs: $ за 1M токенов.",
+  "models": [
+    {"slug": "openai/gpt-4o", "name": "GPT-4o", "capabilities": ["vision", "ocr", "tools", "streaming"], "context_window": 128000, "input_cost": 2.5, "output_cost": 10.0},
+    {"slug": "openai/gpt-4o-mini", "name": "GPT-4o mini", "capabilities": ["vision", "ocr", "tools", "streaming"], "context_window": 128000, "input_cost": 0.15, "output_cost": 0.6},
+    {"slug": "openai/o3", "name": "o3", "capabilities": ["vision", "ocr", "tools", "reasoning", "streaming"], "context_window": 200000, "input_cost": 2.0, "output_cost": 8.0},
+    {"slug": "anthropic/claude-sonnet-4", "name": "Claude Sonnet 4", "capabilities": ["vision", "ocr", "tools", "streaming"], "context_window": 200000, "input_cost": 3.0, "output_cost": 15.0},
+    {"slug": "anthropic/claude-opus-4", "name": "Claude Opus 4", "capabilities": ["vision", "ocr", "tools", "reasoning", "streaming"], "context_window": 200000, "input_cost": 15.0, "output_cost": 75.0},
+    {"slug": "google/gemini-2.5-pro", "name": "Gemini 2.5 Pro", "capabilities": ["vision", "ocr", "audio_input", "tools", "reasoning", "streaming"], "context_window": 1000000, "input_cost": 1.25, "output_cost": 10.0},
+    {"slug": "google/gemini-2.5-flash", "name": "Gemini 2.5 Flash", "capabilities": ["vision", "ocr", "audio_input", "tools", "streaming"], "context_window": 1000000, "input_cost": 0.3, "output_cost": 2.5},
+    {"slug": "ollama/llama3.1:8b", "name": "Llama 3.1 8B (локально)", "capabilities": ["streaming"], "context_window": 128000, "input_cost": 0, "output_cost": 0},
+    {"slug": "ollama/qwen2.5:7b", "name": "Qwen 2.5 7B (локально)", "capabilities": ["streaming"], "context_window": 32000, "input_cost": 0, "output_cost": 0}
+  ],
+  "defaults": {
+    "openai/gpt-4o": {"capabilities": ["vision", "ocr", "tools", "streaming"], "context_window": 128000},
+    "openai/gpt-4o-mini": {"capabilities": ["vision", "ocr", "tools", "streaming"], "context_window": 128000},
+    "openai/o3": {"capabilities": ["vision", "ocr", "tools", "reasoning", "streaming"], "context_window": 200000},
+    "anthropic/claude-sonnet-4": {"capabilities": ["vision", "ocr", "tools", "streaming"], "context_window": 200000},
+    "google/gemini-2.5-pro": {"capabilities": ["vision", "ocr", "audio_input", "tools", "reasoning", "streaming"], "context_window": 1000000},
+    "google/gemini-2.5-flash": {"capabilities": ["vision", "ocr", "audio_input", "tools", "streaming"], "context_window": 1000000}
+  }
+}

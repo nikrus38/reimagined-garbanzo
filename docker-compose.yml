@@ -1,0 +1,8 @@
+services:
+  bot:
+    build: .
+    env_file: .env
+    volumes:
+      - ./data:/app/data   # SQLite-база переживает пересборки
+    restart: unless-stopped  # автоподъём после перезагрузки сервера
+    # opencode-интеграции на сервере обычно нет — держите OPENCODE_ENABLED=0

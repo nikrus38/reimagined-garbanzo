@@ -1,0 +1,82 @@
+"""Основной чат: текст, фото, голосовые, кнопка «Регенерировать».
+
+Этот роутер подключается ПОСЛЕДНИМ: он ловит всё, что не перехватили
+команды и FSM-состояния.
+"""
+import base64
+
+from aiogram import Bot, F, Router
+from aiogram.types import CallbackQuery, Message
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..catalog.store import CatalogStore
+from ..db import repo
+from ..providers.base import LLMProvider, ProviderError
+from ..services import chat_service
+
+router = Router(name="chat")
+
+
+@router.message(F.photo)
+async def on_photo(message: Message, bot: Bot, session: AsyncSession, catalog: CatalogStore, providers: dict):
+    buf = await bot.download(message.photo[-1])
+    b64 = base64.b64encode(buf.getvalue()).decode()
+    await chat_service.answer(
+        message,
+        text=message.caption or "Опиши, что на изображении.",
+        image_b64=b64, mime="image/jpeg",
+        catalog=catalog, providers=providers, session=session,
+    )
+
+
+@router.message(F.voice)
+async def on_voice(message: Message, bot: Bot, session: AsyncSession, catalog: CatalogStore, providers: dict):
+    s = await repo.load_settings(session)
+    if not s["voice"]:
+        await message.answer("🎙 Распознавание голоса выключено. Включить: /settings")
+        return
+    if "openai" not in providers:
+        await message.answer("🎙 Распознавание голоса требует OPENAI_API_KEY (Whisper) в .env.")
+        return
+    buf = await bot.download(message.voice)
+    status = await message.answer("🎙 Распознаю…")
+    try:
+        text = await providers["openai"].transcribe(buf.getvalue(), "audio/ogg")
+    except ProviderError as e:
+        await status.edit_text(f"⚠️ {e}")
+        return
+    if not text.strip():
+        await status.edit_text("🎙 Не смог разобрать речь.")
+        return
+    await status.delete()
+    await chat_service.answer(
+        message, text=text,
+        catalog=catalog, providers=providers, session=session,
+        extra_note=f"🎙 «{text[:60]}{'…' if len(text) > 60 else ''}»",
+    )
+
+
+@router.callback_query(F.data == "rg")
+async def on_regenerate(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStore, providers: dict):
+    await cb.answer()
+    if not cb.message:
+        return
+    chat_id = cb.message.chat.id
+    await repo.pop_last_reply(session, chat_id)
+    text = await repo.last_user_text(session, chat_id)
+    if not text:
+        await cb.message.answer("Контекст потерян — просто напишите сообщение заново.")
+        return
+    # Фото в регенерации не восстанавливаем: история хранит только текст.
+    await chat_service.answer(
+        cb.message, text=text.removesuffix(" [фото]"), save_user=False,
+        catalog=catalog, providers=providers, session=session,
+    )
+
+
+@router.message(F.text)
+async def on_text(message: Message, session: AsyncSession, catalog: CatalogStore, providers: dict):
+    await chat_service.answer(
+        message, text=message.text or "",
+        catalog=catalog, providers=providers, session=session,
+    )
