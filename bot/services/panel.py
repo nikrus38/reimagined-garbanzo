@@ -183,8 +183,28 @@ async def handle_toggle(request) -> web.Response:
     return web.json_response({"ok": True, "key": key, "value": s[key]})
 
 
+def _is_local(peer: str | None) -> bool:
+    """loopback или приватный диапазон.
+
+    Локально это 127.0.0.1. В Docker порт публикуется на loopback хоста,
+    но внутрь контейнера запрос приходит с адреса Docker-моста (172.18.x.x):
+    из интернета эндпоинт недостижим (нет публичного порта), так что приватные
+    адреса = «свой хост».
+    """
+    if not peer:
+        return False
+    if peer in ("127.0.0.1", "::1"):
+        return True
+    try:
+        import ipaddress
+        ip = ipaddress.ip_address(peer)
+        return ip.is_private or ip.is_link_local
+    except ValueError:
+        return False
+
+
 async def handle_set_url(request) -> web.Response:
-    if request.remote not in ("127.0.0.1", "::1"):
+    if not _is_local(request.remote):
         return web.json_response({"error": "только localhost"}, status=403)
     url = request.query.get("url", "")
     if not url.startswith("https://"):
