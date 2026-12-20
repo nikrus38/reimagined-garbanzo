@@ -44,6 +44,9 @@ ENV_CONTENT = (
     f"OWNER_ID={OWNER_ID}\n"
     "DB_PATH=data/bot.db\n"
     "PANEL_PORT=8080\n"
+    # внутри контейнера слушаем все интерфейсы: публикация порта на хосте
+    # и так только 127.0.0.1 (compose: "127.0.0.1:8080:8080")
+    "PANEL_BIND=0.0.0.0\n"
     "\n"
     "# Ключи провайдеров удобнее добавлять в чате: /addkey openrouter <ключ>\n"
     "OPENAI_API_KEY=\nOPENROUTER_API_KEY=\nANTHROPIC_API_KEY=\nGEMINI_API_KEY=\n"
@@ -165,8 +168,8 @@ def main() -> None:
     log("=== статус контейнера ===")
     state = run(ssh, f"cd {REMOTE} && docker compose ps --format '{{{{.Status}}}}'", quiet=True)
     log(f"контейнер: {state.strip()}")
-    if "running" not in state:
-        raise SystemExit("контейнер не в состоянии running — смотрите docker compose logs")
+    if "Up" not in state:
+        raise SystemExit("контейнер не поднялся — смотрите: docker compose logs")
     log("✅ деплой завершён")
 
     ssh.close()

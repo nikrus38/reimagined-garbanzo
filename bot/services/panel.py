@@ -214,7 +214,7 @@ async def start_panel(cfg, bot, pool, catalog, providers) -> web.AppRunner:
     ])
     runner = web.AppRunner(app)
     await runner.setup()
-    site = web.TCPSite(runner, "127.0.0.1", cfg.panel_port)
+    site = web.TCPSite(runner, cfg.panel_bind, cfg.panel_port)
     await site.start()
-    log.info("панель слушает 127.0.0.1:%s", cfg.panel_port)
+    log.info("панель слушает %s:%s", cfg.panel_bind, cfg.panel_port)
     return runner
