@@ -4,10 +4,7 @@ services:
     env_file: .env
     volumes:
       - ./data:/app/data   # SQLite-база и мастер-ключ переживают пересборки
-    ports:
-      # панель слушает только localhost хоста; наружу её публикует cloudflared
-      # (если смените PANEL_PORT — поменяйте и здесь)
-      - "127.0.0.1:8080:8080"
+    # слушающих портов нет вообще: бот ходит наружу сам (long polling)
     restart: unless-stopped   # автоподъём после перезагрузки сервера
     security_opt:
       - no-new-privileges:true

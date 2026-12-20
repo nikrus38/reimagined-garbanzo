@@ -1,4 +1,5 @@
-"""Клавиатуры: выбор модели и переключатели настроек."""
+"""Клавиатуры: выбор модели и метаданные настроек."""
+
 import math
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -8,8 +9,21 @@ from ..catalog.loader import hash_slug
 
 PAGE_SIZE = 8
 
+# (ключ настройки, человекочитаемая подпись)
+SETTINGS_META: list[tuple[str, str]] = [
+    ("vision", "Чтение фото (vision + OCR)"),
+    ("voice", "Голос → текст"),
+    ("image_gen", "Генерация картинок (/image)"),
+    ("streaming", "Стриминг ответов"),
+    ("markdown", "Markdown в ответах"),
+    ("memory", "Память диалога"),
+    ("auto_route", "Автовыбор модели под задачу"),
+]
 
-def models_kb(models: list[ModelInfo], page: int, current: str | None) -> InlineKeyboardMarkup:
+
+def models_kb(
+    models: list[ModelInfo], page: int, current: str | None, back: bool = False
+) -> InlineKeyboardMarkup:
     pages = max(1, math.ceil(len(models) / PAGE_SIZE))
     page = page % pages
     rows = []
@@ -23,26 +37,6 @@ def models_kb(models: list[ModelInfo], page: int, current: str | None) -> Inline
             InlineKeyboardButton(text=f"{page + 1}/{pages}", callback_data="noop"),
             InlineKeyboardButton(text="▶️", callback_data=f"mp:{(page + 1) % pages}"),
         ])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-SETTINGS_META: list[tuple[str, str]] = [
-    ("vision", "📷 Чтение фото (vision + OCR)"),
-    ("voice", "🎙 Голос → текст"),
-    ("image_gen", "🎨 Генерация картинок (/image)"),
-    ("streaming", "⚡ Стриминг ответов"),
-    ("markdown", "📝 Markdown в ответах"),
-    ("memory", "🧠 Память диалога"),
-    ("auto_route", "🧭 Автовыбор модели под задачу"),
-]
-
-
-def settings_kb(s: dict) -> InlineKeyboardMarkup:
-    rows = [
-        [InlineKeyboardButton(
-            text=f"{'✅' if s[k] else '❌'} {label}",
-            callback_data=f"st:{k}",
-        )]
-        for k, label in SETTINGS_META
-    ]
+    if back:
+        rows.append([InlineKeyboardButton(text="◀️ Панель", callback_data="pnl:main")])
     return InlineKeyboardMarkup(inline_keyboard=rows)

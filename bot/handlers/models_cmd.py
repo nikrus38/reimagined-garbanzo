@@ -1,7 +1,7 @@
 """Каталог и выбор модели: /model, /models, колбэки выбора и страниц."""
 from aiogram import F, Router
 from aiogram.filters import Command, CommandObject
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..catalog.capabilities import Capability, ModelInfo
@@ -52,7 +52,7 @@ async def cmd_model(message: Message, session: AsyncSession, catalog: CatalogSto
     pages = max(1, -(-len(models) // PAGE_SIZE))
     await message.answer(
         f"Текущая модель: {cur_line}\nКаталог: {len(models)} моделей · страницы 1–{pages}\n\nВыберите модель:",
-        reply_markup=models_kb(models, 0, s.get("current_model")),
+        reply_markup=models_kb(models, 0, s.get("current_model"), back=True),
     )
 
 
@@ -65,7 +65,9 @@ async def cb_page(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStor
     page = int(cb.data.removeprefix("mp:"))
     s = await repo.load_settings(session)
     if cb.message:
-        await cb.message.edit_reply_markup(reply_markup=models_kb(models, page, s.get("current_model")))
+        await cb.message.edit_reply_markup(
+            reply_markup=models_kb(models, page, s.get("current_model"), back=True)
+        )
     await cb.answer()
 
 
@@ -83,7 +85,9 @@ async def cb_select(cb: CallbackQuery, session: AsyncSession, catalog: CatalogSt
     if cb.message:
         await cb.message.edit_text(
             f"✅ Модель выбрана:\n\n{model.card()}",
-            reply_markup=None,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="◀️ Панель", callback_data="pnl:main")],
+            ]),
         )
 
 

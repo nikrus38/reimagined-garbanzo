@@ -1,7 +1,7 @@
 """Базовые команды: /start, /help, /new, /refresh."""
 from aiogram import Router
 from aiogram.filters import Command, CommandStart
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..catalog.loader import load_catalog
@@ -15,31 +15,23 @@ HELP = "\n".join([
     "🤖 Личный ИИ-бот — справка",
     "",
     "Просто пишите сообщением — бот отвечает текущей моделью.",
-    "Фото можно прислать прямо в чат (модель должна уметь 👁) или прочитать с него текст: /ocr.",
+    "Фото — прямо в чат (модель должна уметь 👁) или прочитать текст: /ocr.",
     "Голосовые распознаются автоматически (нужен OpenAI ключ).",
     "",
+    "Главное — панель кнопками: /panel (всё настраивается без команд)",
+    "· 🧠 модель · 🔑 ключи · ⚙️ функции · 🎛 параметры · 📊 расходы",
+    "",
     "Модели:",
-    "/model — выбрать модель (с бейджами возможностей)",
-    "/models vision — каталог; фильтры: vision, ocr, image, tools, free, local",
-    "/refresh — обновить каталог моделей",
+    "/model — выбрать (или из панели) · /models vision — каталог",
+    "/refresh — обновить каталог",
     "",
-    "Настройки:",
-    "/panel — панель управления (мини-апп)",
-    "/settings — переключатели (фото, голос, стриминг, память…)",
-    "/system — системный промпт",
-    "/temp 0.3 — температура",
-    "/tokens 2048 — максимум токенов ответа",
-    "/budget 5 — месячный лимит трат ($)",
-    "",
-    "Ключи провайдеров:",
-    "/addkey openrouter <ключ> — добавить (сообщение с ключом удалю)",
-    "/keys — список (маскированный), /delkey <провайдер> — удалить",
+    "Ключи (проще из панели, но можно командой):",
+    "/addkey openrouter <ключ> — добавить, сообщение удалю",
+    "/keys — маскированный список · /delkey <имя> — удалить",
     "",
     "Прочее:",
-    "/new — начать диалог заново (очистить память)",
-    "/image — нарисовать картинку",
-    "/usage, /balance — расходы",
-    "/providers — статус интеграций",
+    "/new — очистить память · /image — картинка",
+    "/usage, /balance — расходы · /providers — интеграции",
 ])
 
 
@@ -52,12 +44,18 @@ async def cmd_start(message: Message, session: AsyncSession, catalog: CatalogSto
     ]
     if model:
         lines.append(f"Модель: {model.name} {model.badges()}")
-    if providers:
-        lines.append(f"Провайдеры: {', '.join(providers)}")
+    # Онбординг: главная кнопка — панель; без ключей — сразу добавление ключа
+    if not providers:
+        lines.append("\n⚠️ Пока ни один ИИ-провайдер не подключён.")
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🔑 Добавить API-ключ", callback_data="pnl:keys")],
+            [InlineKeyboardButton(text="⚙️ Открыть панель", callback_data="pnl:main")],
+        ])
     else:
-        lines.append("⚠️ Ни один провайдер не настроен — заполните .env (см. /providers) и перезапустите.")
-    lines += ["Память диалога: " + ("вкл" if s["memory"] else "выкл"), "", "Справка: /help"]
-    await message.answer("\n".join(lines))
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="⚙️ Панель управления", callback_data="pnl:main")],
+        ])
+    await message.answer("\n".join(lines), reply_markup=kb)
 
 
 @router.message(Command("help"))
@@ -69,25 +67,6 @@ async def cmd_help(message: Message):
 async def cmd_new(message: Message, session: AsyncSession):
     await repo.clear_history(session, message.chat.id)
     await message.answer("🧹 Память диалога очищена. Начинаем заново.")
-
-
-@router.message(Command("panel"))
-async def cmd_panel(message: Message, session: AsyncSession):
-    """Мини-апп «Панель»: кнопка с web_app открывает её внутри Telegram."""
-    url = await repo.get_setting(session, "panel_url")
-    if url:
-        await message.answer(
-            "⚙️ Панель управления:",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="Открыть панель", web_app=WebAppInfo(url=url))],
-            ]),
-        )
-    else:
-        await message.answer(
-            "Панель ещё не опубликована.\n"
-            "На сервере запустите туннель: systemctl status telegram-ai-bot-tunnel\n"
-            "(или задайте PANEL_PUBLIC_URL в .env, если есть домен)."
-        )
 
 
 @router.message(Command("refresh"))

@@ -17,7 +17,6 @@ from .handlers import ROUTERS
 from .middlewares.auth import OwnerOnlyMiddleware
 from .middlewares.db import DbSessionMiddleware
 from .providers.registry import build_providers, make_provider
-from .services.panel import set_menu_button, start_panel
 from .services.secrets import load_keys
 
 COMMANDS: list[tuple[str, str]] = [
@@ -26,11 +25,7 @@ COMMANDS: list[tuple[str, str]] = [
     ("new", "Новый диалог (очистить память)"),
     ("model", "Выбрать модель"),
     ("models", "Каталог моделей"),
-    ("settings", "Настройки вкл/выкл"),
-    ("system", "Системный промпт"),
-    ("temp", "Температура"),
-    ("tokens", "Максимум токенов ответа"),
-    ("budget", "Месячный лимит трат, $"),
+    ("settings", "Панель управления"),
     ("image", "Нарисовать картинку"),
     ("ocr", "Прочитать текст с фото"),
     ("addkey", "Добавить API-ключ (сообщение удалю)"),
@@ -87,15 +82,10 @@ async def main() -> None:
     for r in ROUTERS:
         dp.include_router(r)
 
-    # Мини-апп «Панель»: локальный aiohttp; наружу публикует cloudflared
-    panel_runner = await start_panel(cfg, bot, pool, catalog, providers)
-
     await bot.set_my_commands([BotCommand(command=c, description=d) for c, d in COMMANDS])
-    if cfg.panel_public_url:
-        await set_menu_button(bot, cfg.panel_public_url)
-        logging.info("кнопка меню «Панель» -> %s", cfg.panel_public_url)
-    else:
-        logging.info("панель ждёт туннель: запустите deploy/panel-tunnel.sh — кнопка меню появится сама")
+    # сбросить кнопку меню, если раньше была веб-панель (TMA удалена)
+    with contextlib.suppress(Exception):
+        await bot.set_chat_menu_button()
 
     logging.info(
         "Бот запущен: %d моделей, провайдеры: %s",
@@ -104,8 +94,6 @@ async def main() -> None:
     try:
         await dp.start_polling(bot)
     finally:
-        with contextlib.suppress(Exception):
-            await panel_runner.cleanup()
         await bot.session.close()
         await engine.dispose()
 
