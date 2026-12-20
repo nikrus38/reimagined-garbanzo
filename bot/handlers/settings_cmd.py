@@ -34,6 +34,21 @@ TEMP_STEP = 0.1
 class PanelStates(StatesGroup):
     wait_system = State()
     wait_key = State()
+    wait_fact = State()
+
+
+# Пресеты системного промпта («стили», как у больших проектов — jadvebot/SirChatalot)
+STYLES: dict[str, str] = {
+    "Ассистент": "Ты — дружелюбный и полезный ассистент. Отвечай ясно, по делу, без воды.",
+    "Программист": "Ты — опытный программист. Давай рабочий код с краткими пояснениями, "
+                   "упоминай подводные камни и альтернативы.",
+    "Переводчик": "Ты — переводчик. Переводи текст пользователя на русский, точно сохраняя "
+                  "смысл и тон. Пиши только перевод, без комментариев.",
+    "Критик": "Ты — строгий редактор. Разбирай текст пользователя: слабые места, логические "
+              "ошибки, непонятные места — и предлагай, как улучшить.",
+    "Учитель": "Ты — терпеливый преподаватель. Объясняй от простого к сложному, с примерами "
+               "и короткими вопросами для проверки понимания.",
+}
 
 
 def _b(text: str, data: str) -> InlineKeyboardButton:
@@ -63,6 +78,8 @@ def _main_text(s: dict, catalog: CatalogStore, providers: dict, spent: float) ->
         model_line = f"{model.name} {model.badges()}{mark}"
     funcs = " · ".join(f"{_fmt_bool(s[k])} {label}" for k, label in SETTINGS_META)
     sys_line = (s["system_prompt"][:60] + "…") if len(s["system_prompt"]) > 60 else s["system_prompt"]
+    style = s.get("style_name") or ("свой" if s["system_prompt"] else "не задан")
+    facts_n = len(s.get("memory_facts") or [])
     budget = "нет" if not s["budget_usd"] else f"${s['budget_usd']:.2f}"
     return "\n".join([
         "🤖 Панель управления",
@@ -71,7 +88,7 @@ def _main_text(s: dict, catalog: CatalogStore, providers: dict, spent: float) ->
         f"🔑 Провайдеры: {', '.join(sorted(providers)) or 'нет — добавьте ключ ниже'}",
         f"⚙️ {funcs}",
         f"🌡 Температура: {s['temperature']} · 🎯 Токены: {s['max_tokens'] or 'авто'}",
-        f"📝 Промпт: {sys_line or 'не задан'}",
+        f"🎭 Стиль: {style} · 🧠 Факты: {facts_n or '—'}",
         f"💵 Бюджет: {budget} · Потрачено за месяц: ${spent:.2f}",
         "",
         "Нажимайте кнопки — всё применяется сразу.",
@@ -82,6 +99,7 @@ def _main_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [_b("🧠 Модель", "pnl:model"), _b("🔑 Ключи", "pnl:keys")],
         [_b("⚙️ Функции", "pnl:funcs"), _b("🎛 Параметры", "pnl:params")],
+        [_b("🎭 Стиль", "pnl:style"), _b("🧠 Факты", "pnl:facts")],
         [_b("📊 Расходы", "pnl:usage"), _b("🧹 Очистить память", "pnl:clear")],
         [_b("✖ Закрыть", "pnl:close")],
     ])
@@ -189,6 +207,7 @@ def _params_kb(s: dict) -> InlineKeyboardMarkup:
          _b("4096 ✅" if tok == 4096 else "4096", "tok:4096")],
         [_b("Авто ✅" if not tok else "Авто", "tok:0")],
         [_b("📝 Задать промпт", "sys:set"), _b("🗑 Убрать промпт", "sys:off")],
+        [_b("🎭 Стиль", "pnl:style")],
         [_b("💵 Бюджет", "bud:0")],
         [_b("◀️ Панель", "pnl:main")],
     ]
@@ -294,8 +313,145 @@ async def on_system_text(message: Message, state: FSMContext, session: AsyncSess
         await message.answer("Отменено.")
         return
     await repo.set_setting(session, "system_prompt", text)
+    await repo.set_setting(session, "style_name", "")
     await state.clear()
     await message.answer("📝 Системный промпт сохранён ✅\nНастройки: /panel")
+
+
+# --- стили (пресеты промпта) ---
+
+async def _edit_style(cb: CallbackQuery, session: AsyncSession):
+    s = await repo.load_settings(session)
+    cur = s.get("style_name") or ("(свой промпт)" if s["system_prompt"] else "—")
+    lines = ["🎭 Стиль — пресет системного промпта:", "", f"Текущий: {cur}", ""]
+    for name, prompt in STYLES.items():
+        lines.append(f"· {name}: {prompt[:70]}…")
+    rows = [[_b(f"{'✅ ' if name == cur.strip() and not cur.startswith('(') else ''}{name}", f"stl:{name}")]
+             for name in STYLES]
+    rows.append([_b("📝 Свой", "sys:set")])
+    rows.append([_b("◀️ Параметры", "pnl:params")])
+    if cb.message:
+        with contextlib.suppress(Exception):
+            await cb.message.edit_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+@router.callback_query(F.data == "pnl:style")
+async def cb_style_view(cb: CallbackQuery, session: AsyncSession):
+    await cb.answer()
+    await _edit_style(cb, session)
+
+
+@router.callback_query(F.data.startswith("stl:"))
+async def cb_style(cb: CallbackQuery, session: AsyncSession):
+    name = cb.data.removeprefix("stl:")
+    if name not in STYLES:
+        await cb.answer("Неизвестный стиль", show_alert=True)
+        return
+    await repo.set_setting(session, "system_prompt", STYLES[name])
+    await repo.set_setting(session, "style_name", name)
+    await cb.answer(f"Стиль: {name}")
+    await _edit_style(cb, session)
+
+
+# --- долговременная память (факты) ---
+
+def _facts_kb(facts: list) -> InlineKeyboardMarkup:
+    rows = [[_b(f"🗑 {i + 1}", f"ft:del:{i}")] for i in range(len(facts))]
+    rows.append([_b("➕ Запомнить", "ft:add")])
+    if facts:
+        rows.append([_b("🗑🗑 Очистить всё", "ft:clear")])
+    rows.append([_b("◀️ Панель", "pnl:main")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def _edit_facts(cb: CallbackQuery, session: AsyncSession):
+    s = await repo.load_settings(session)
+    facts = s.get("memory_facts") or []
+    lines = ["🧠 Долговременная память — бот учитывает это в каждом ответе:", ""]
+    if facts:
+        lines += [f"{i + 1}. {f}" for i, f in enumerate(facts)]
+    else:
+        lines.append("пока пусто — нажмите «➕ Запомнить» или /remember <факт>")
+    if cb.message:
+        with contextlib.suppress(Exception):
+            await cb.message.edit_text("\n".join(lines), reply_markup=_facts_kb(facts))
+
+
+@router.callback_query(F.data == "pnl:facts")
+async def cb_facts_view(cb: CallbackQuery, session: AsyncSession):
+    await cb.answer()
+    await _edit_facts(cb, session)
+
+
+@router.callback_query(F.data.startswith("ft:del:"))
+async def cb_fact_del(cb: CallbackQuery, session: AsyncSession):
+    try:
+        idx = int(cb.data.removeprefix("ft:del:"))
+    except ValueError:
+        await cb.answer("Плохой индекс", show_alert=True)
+        return
+    s = await repo.load_settings(session)
+    facts = list(s.get("memory_facts") or [])
+    if 0 <= idx < len(facts):
+        facts.pop(idx)
+        await repo.set_setting(session, "memory_facts", facts)
+    await cb.answer("Убрано")
+    await _edit_facts(cb, session)
+
+
+@router.callback_query(F.data == "ft:clear")
+async def cb_facts_clear(cb: CallbackQuery, session: AsyncSession):
+    await repo.set_setting(session, "memory_facts", [])
+    await cb.answer("Память очищена")
+    await _edit_facts(cb, session)
+
+
+@router.callback_query(F.data == "ft:add")
+async def cb_fact_add(cb: CallbackQuery, state: FSMContext):
+    await state.set_state(PanelStates.wait_fact)
+    await cb.answer()
+    if cb.message:
+        with contextlib.suppress(Exception):
+            await cb.message.edit_text(
+                "🧠 Отправьте факт сообщением — бот будет учитывать его всегда.\n"
+                "Например: «живу в Хельсинки, работаю бэкендером».",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[_b("Отмена", "ft:cancel")]]),
+            )
+
+
+@router.callback_query(F.data == "ft:cancel")
+async def cb_fact_cancel(cb: CallbackQuery, state: FSMContext, session: AsyncSession):
+    await state.clear()
+    await cb.answer("Отменено")
+    await _edit_facts(cb, session)
+
+
+@router.message(StateFilter(PanelStates.wait_fact), F.text)
+async def on_fact_text(message: Message, state: FSMContext, session: AsyncSession):
+    text = (message.text or "").strip()
+    if text.startswith("/"):
+        await state.clear()
+        await message.answer("Отменено.")
+        return
+    s = await repo.load_settings(session)
+    facts = list(s.get("memory_facts") or [])
+    facts.append(text[:500])
+    await repo.set_setting(session, "memory_facts", facts)
+    await state.clear()
+    await message.answer(f"🧠 Запомнил: «{text[:100]}»\nСписок и удаление: /panel → 🧠 Факты")
+
+
+@router.message(Command("remember"))
+async def cmd_remember(message: Message, command: CommandObject, session: AsyncSession):
+    fact = (command.args or "").strip()
+    if not fact:
+        await message.answer("Использование: /remember <факт>\nНапример: /remember живу в Хельсинки")
+        return
+    s = await repo.load_settings(session)
+    facts = list(s.get("memory_facts") or [])
+    facts.append(fact[:500])
+    await repo.set_setting(session, "memory_facts", facts)
+    await message.answer(f"🧠 Запомнил: «{fact[:100]}»")
 
 
 # --- ключи ---

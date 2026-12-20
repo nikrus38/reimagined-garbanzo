@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     compat_base_url: str = ""
     compat_api_key: str = ""
 
+    # Веб-поиск /web (https://tavily.com — бесплатный ключ)
+    tavily_api_key: str = ""
+
     opencode_enabled: bool = False
 
 

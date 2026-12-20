@@ -56,6 +56,18 @@ async def on_voice(message: Message, bot: Bot, session: AsyncSession, catalog: C
     )
 
 
+@router.callback_query(F.data == "stopgen")
+async def cb_stopgen(cb: CallbackQuery):
+    """⏹ Стоп: отменяет текущую генерацию в этом чате."""
+    chat_id = cb.message.chat.id if cb.message else None
+    ev = chat_service.STOP_EVENTS.get(chat_id) if chat_id else None
+    if ev is not None:
+        ev.set()
+        await cb.answer("⏹ Останавливаю…")
+    else:
+        await cb.answer("Уже отвечено")
+
+
 @router.callback_query(F.data == "rg")
 async def on_regenerate(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStore, providers: dict):
     await cb.answer()

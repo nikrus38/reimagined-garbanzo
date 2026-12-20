@@ -73,6 +73,35 @@ def test_builder_image_attached_to_current_only():
     assert img.kind == "image" and img.image_b64 == "QUJD" and img.mime == "image/png"
 
 
+def test_builder_facts_injected_as_system():
+    s = dict(DEFAULT_SETTINGS)
+    s["memory_facts"] = ["живу в Хельсинки", "работаю бэкендером"]
+    msgs = _build_messages(s, [], "привет")
+    system_parts = [m for m in msgs if m.role == "system"]
+    assert len(system_parts) == 1
+    fact_text = system_parts[0].parts[0].text
+    assert "живу в Хельсинки" in fact_text and "работаю бэкендером" in fact_text
+    assert fact_text.startswith("Факты о пользователе")
+
+
+def test_builder_facts_after_system_prompt():
+    s = dict(DEFAULT_SETTINGS)
+    s["system_prompt"] = "Ты помощник."
+    s["memory_facts"] = ["факт"]
+    msgs = _build_messages(s, [], "вопрос")
+    assert [m.role for m in msgs] == ["system", "system", "user"]
+    assert msgs[0].parts[0].text == "Ты помощник."
+    assert "факт" in msgs[1].parts[0].text
+
+
+def test_builder_context_extra_part():
+    s = dict(DEFAULT_SETTINGS)
+    msgs = _build_messages(s, [], "📄 file.pdf: проанализируй", context_extra="СОДЕРЖИМОЕ ФАЙЛА")
+    assert len(msgs) == 1
+    assert msgs[0].parts[0].text.startswith("📄 file.pdf")
+    assert msgs[0].parts[1].text == "СОДЕРЖИМОЕ ФАЙЛА"
+
+
 def test_builder_no_system_when_prompt_empty():
     s = dict(DEFAULT_SETTINGS)
     assert s["system_prompt"] == ""
