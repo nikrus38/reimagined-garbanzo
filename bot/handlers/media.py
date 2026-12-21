@@ -15,6 +15,7 @@ from ..config import Settings
 from ..db import repo
 from ..providers.base import LLMProvider, ProviderError
 from ..services import chat_service
+from ..services.websearch import format_results, web_search
 from ..utils.webtext import html_to_text
 
 router = Router(name="media")
@@ -30,14 +31,13 @@ DOC_TEXT_EXTS = {
 }
 MAX_DOC_CHARS = 60_000
 MAX_URL_CHARS = 40_000
-MAX_SEARCH_CHARS = 30_000
 
 
 # --- документы ---
 
 @router.message(F.document)
 async def on_document(message: Message, bot: Bot, session: AsyncSession,
-                      catalog: CatalogStore, providers: dict):
+                      catalog: CatalogStore, providers: dict, cfg: Settings):
     doc = message.document
     name = doc.file_name or "file"
     ext = Path(name).suffix.lower()
@@ -73,7 +73,7 @@ async def on_document(message: Message, bot: Bot, session: AsyncSession,
     caption = message.caption or "Проанализируй файл: главное, выводы, на что обратить внимание."
     await chat_service.answer(
         message, text=f"📄 {name}: {caption}", context_extra=content,
-        catalog=catalog, providers=providers, session=session,
+        cfg=cfg, catalog=catalog, providers=providers, session=session,
     )
 
 
@@ -81,7 +81,7 @@ async def on_document(message: Message, bot: Bot, session: AsyncSession,
 
 @router.message(Command("url"))
 async def cmd_url(message: Message, command: CommandObject, session: AsyncSession,
-                  catalog: CatalogStore, providers: dict):
+                  catalog: CatalogStore, providers: dict, cfg: Settings):
     url = (command.args or "").strip()
     if not url.startswith(("http://", "https://")):
         await message.answer("Использование: /url <ссылка> — прочитаю страницу и отвечу по ней.")
@@ -103,7 +103,7 @@ async def cmd_url(message: Message, command: CommandObject, session: AsyncSessio
     await status.delete()
     await chat_service.answer(
         message, text=f"🔗 {url}: перескажи страницу по пунктам, выдели главное",
-        context_extra=content, catalog=catalog, providers=providers, session=session,
+        context_extra=content, cfg=cfg, catalog=catalog, providers=providers, session=session,
     )
 
 
@@ -113,41 +113,23 @@ async def cmd_url(message: Message, command: CommandObject, session: AsyncSessio
 async def cmd_web(message: Message, command: CommandObject, session: AsyncSession,
                   catalog: CatalogStore, providers: dict, cfg: Settings):
     query = (command.args or "").strip()
-    if not cfg.tavily_api_key:
-        await message.answer(
-            "🔍 Поиск выключен: добавьте бесплатный ключ Tavily (tavily.com) в .env: TAVILY_API_KEY=…"
-        )
-        return
     if not query:
         await message.answer("Использование: /web <запрос> — найду и соберу ответ со ссылками.")
         return
     status = await message.answer("🔍 Ищу…")
     try:
-        async with httpx.AsyncClient(timeout=20) as http:
-            resp = await http.post(
-                "https://api.tavily.com/search",
-                headers={"Authorization": f"Bearer {cfg.tavily_api_key}"},
-                json={"query": query, "max_results": 5},
-            )
-            resp.raise_for_status()
-            results = resp.json().get("results", [])
+        results = await web_search(cfg, query, 5)
     except Exception as e:  # noqa: BLE001
-        await status.edit_text(f"⚠️ Поиск не удался: {e.__class__.__name__}")
+        await status.edit_text(f"⚠️ Поиск не удался: {e.__class__.__name__}. DuckDuckGo мог нас притормозить, попробуйте снова.")
         return
     if not results:
         await status.edit_text("🔍 Ничего не нашёл. Уточните запрос.")
         return
-    blocks = []
-    for i, r in enumerate(results, 1):
-        title = (r.get("title") or "")[:120]
-        url = r.get("url") or ""
-        snippet = (r.get("content") or "")[:1500]
-        blocks.append(f"[{i}] {title}\n{url}\n{snippet}")
-    context = "\n\n".join(blocks)[:MAX_SEARCH_CHARS]
+    context = format_results(results)
     await status.delete()
     await chat_service.answer(
         message, text=f"🔍 «{query}»: ответь по источникам ниже, приведи ссылки [n]",
-        context_extra=context, catalog=catalog, providers=providers, session=session,
+        context_extra=context, cfg=cfg, catalog=catalog, providers=providers, session=session,
     )
 
 
@@ -177,7 +159,8 @@ async def cmd_image(message: Message, command: CommandObject, session: AsyncSess
 
 
 @router.message(Command("ocr"))
-async def cmd_ocr(message: Message, bot: Bot, session: AsyncSession, catalog: CatalogStore, providers: dict):
+async def cmd_ocr(message: Message, bot: Bot, session: AsyncSession, catalog: CatalogStore,
+                 providers: dict, cfg: Settings):
     s = await repo.load_settings(session)
     if not s["vision"]:
         await message.answer("📷 Обработка фото выключена. Панель → ⚙️ Функции")
@@ -192,6 +175,6 @@ async def cmd_ocr(message: Message, bot: Bot, session: AsyncSession, catalog: Ca
     await chat_service.answer(
         message, text=OCR_PROMPT, image_b64=b64, mime="image/jpeg",
         save_label="🔍 извлечение текста с фото",
-        catalog=catalog, providers=providers, session=session,
+        cfg=cfg, catalog=catalog, providers=providers, session=session,
         extra_note="🔍 читаю текст с фото",
     )

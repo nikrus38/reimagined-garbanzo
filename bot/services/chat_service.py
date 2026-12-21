@@ -1,16 +1,20 @@
-"""Оркестрация ответа: выбор модели, fallback, стриминг, история, расходы.
+"""Оркестрация ответа: выбор модели, retry, компакция контекста, автопоиск,
+стриминг, история, расходы.
 
-- «Бот думает»: пока модель молчит, статус живёт анимацией; дальше статус
-  «превращается» в ответ (стриминг) или удаляется и ответ приходит новым
-  сообщением (без стриминга).
-- ⏹ Стоп: кнопка на статус-сообщении отменяет генерацию.
-- Fallback: при ошибке модели бот пробует другие доступные (если включён
-  автовыбор), максимум 3 кандидата.
-- Файлы и страницы: context_extra попадает в запрос, но не в историю.
-- Факты о пользователе: инжектятся системным сообщением при каждом запросе.
+Поток одного ответа:
+1. настройки -> модель (+кандидаты fallback);
+2. если история упёрлась в лимит — старая часть сворачивается в резюме
+   (текущей моделью), вербbatim остаются последние COMPACT_KEEP сообщений;
+3. если включён автопоиск — модели даётся инструмент web_search (встроенный,
+   как MCP-tool): она сама решает, когда искать (до SEARCH_BUDGET раз);
+4. запрос: retry на retriable-ошибки (429/5xx/timeout) той же моделью,
+   затем fallback на следующего кандидата;
+5. «думает»-анимация; статус превращается в ответ (стриминг) или удаляется;
+6. финал рендерится в MarkdownV2 (telegramify-markdown) с fallback на plain.
 """
 import asyncio
 import contextlib
+import json
 import logging
 import time
 
@@ -20,16 +24,29 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 from ..catalog.capabilities import Capability, ModelInfo
 from ..catalog.router import first_usable, route, usable_models
 from ..catalog.store import CatalogStore
+from ..config import Settings
 from ..db import repo
-from ..providers.base import ChatMessage, ChatRequest, LLMProvider, Part, ProviderError
+from ..providers.base import (
+    WEB_SEARCH_TOOL, ChatMessage, ChatRequest, LLMProvider, Part, ProviderError,
+)
 from ..utils.telegram import send_long
 from .cost import cost_usd
+from .websearch import format_results, web_search
 
 log = logging.getLogger(__name__)
 
 TELEGRAM_LIMIT = 3800  # запас до жёсткого лимита 4096
 ANSWER_TIMEOUT_S = 300
 THINK_FRAMES = ("⏳ Думаю", "⏳ Думаю.", "⏳ Думаю..", "⏳ Думаю…")
+RETRY_PAUSE_S = 3
+COMPACT_KEEP = 8      # сколько последних сообщений остаются вербbatim
+SEARCH_BUDGET = 2     # максимум поисков на один ответ
+
+RETRIABLE_MARKERS = (
+    "429", "rate limit", "rate_limit", "ratelimit", "overloaded",
+    "resource exhausted", "resource_exhausted", "502", "503", "504",
+    "timeout", "timed out", "connection", "temporarily", "server_error",
+)
 
 # активные генерации по chat_id — для кнопки «Стоп»
 STOP_EVENTS: dict[int, asyncio.Event] = {}
@@ -37,6 +54,12 @@ STOP_EVENTS: dict[int, asyncio.Event] = {}
 
 class GenerationStopped(Exception):
     """Пользователь нажал «Стоп»."""
+
+
+def _is_retriable(e: Exception) -> bool:
+    """Временная ли ошибка (стоит повторить ту же модель). Чистая функция."""
+    msg = str(e).lower()
+    return any(k in msg for k in RETRIABLE_MARKERS)
 
 
 def _footer(model, in_tok: int, out_tok: int, cost: float) -> str:
@@ -88,9 +111,9 @@ def _candidates(
 
 def _build_messages(
     s: dict, history_rows, text: str, image_b64: str | None = None,
-    mime: str = "image/jpeg", context_extra: str | None = None,
+    mime: str = "image/jpeg", context_extra: str | None = None, summary: str = "",
 ) -> list[ChatMessage]:
-    """Контекст запроса: промпт/факты + история + текущее сообщение.
+    """Контекст запроса: промпт/факты/резюме + история + текущее сообщение.
 
     context_extra (файл, страница, результаты поиска) уходит в запрос,
     но НЕ в историю — диалог не распухает.
@@ -102,6 +125,10 @@ def _build_messages(
     if facts:
         msgs.append(ChatMessage("system", [Part(
             text="Факты о пользователе (учитывай всегда):\n— " + "\n— ".join(facts)
+        )]))
+    if s["memory"] and summary:
+        msgs.append(ChatMessage("system", [Part(
+            text="Сводка более старой части диалога (актуальный контекст выше):\n" + summary
         )]))
     if s["memory"]:
         for row in history_rows:
@@ -139,6 +166,41 @@ async def _stop_thinking(stop: asyncio.Event, anim: asyncio.Task) -> None:
         await asyncio.wait_for(anim, timeout=5)
 
 
+async def _compact(
+    session, provider: LLMProvider, api_model: str, model: ModelInfo,
+    chat_id: int, rows, old_summary: str,
+):
+    """Свёртка: всё кроме последних COMPACT_KEEP сообщений -> резюме.
+
+    Возвращает (укороченные rows, актуальное резюме). Резюме обновляется
+    инкрементально (текущая сводка + новые сообщения). Ошибка свёртки
+    не роняет ответ: продолжаем со старым контекстом.
+    """
+    transcript = "\n".join(f"{r.role}: {r.content}" for r in rows[:-COMPACT_KEEP])
+    prompt = (
+        "Обнови сводку диалога: сохрани важные факты, решения, имена, числа "
+        "и открытые вопросы. Ответь только обновлённой сводкой, без вступлений.\n\n"
+        f"Текущая сводка:\n{old_summary or '(пусто)'}\n\nНовые сообщения:\n{transcript}"
+    )
+    try:
+        result = await provider.chat(ChatRequest(
+            model=api_model, temperature=0.3, max_tokens=600,
+            messages=[ChatMessage("user", [Part(text=prompt)])],
+        ))
+    except Exception as e:  # noqa: BLE001
+        log.warning("компакция не удалась: %s: %s", e.__class__.__name__, e)
+        return rows, old_summary
+    if not result.text.strip():
+        return rows, old_summary
+    summary = result.text.strip()
+    await repo.set_setting(session, "history_summary", summary)
+    await repo.add_usage(session, model.slug, result.input_tokens, result.output_tokens,
+                         cost_usd(model, result.input_tokens, result.output_tokens))
+    await repo.keep_last_messages(session, chat_id, COMPACT_KEEP)
+    log.info("компакция диалога %s: %d -> %d сообщений", chat_id, len(rows), COMPACT_KEEP)
+    return rows[-COMPACT_KEEP:], summary
+
+
 async def answer(
     message: Message,
     *,
@@ -149,6 +211,7 @@ async def answer(
     catalog: CatalogStore,
     providers: dict[str, LLMProvider],
     session,
+    cfg: Settings,
     extra_note: str | None = None,
     save_user: bool = True,
     save_label: str | None = None,
@@ -200,11 +263,26 @@ async def answer(
     limit = 3 if s["auto_route"] else 1
     candidates = _candidates(catalog, providers, model, need, limit=limit)
 
-    # --- сборка контекста ---
+    # --- история + компакция ---
     history_rows = (
         await repo.get_history(session, chat_id, s["history_limit"]) if s["memory"] else []
     )
-    msgs = _build_messages(s, history_rows, text, image_b64, mime, context_extra=context_extra)
+    summary = s.get("history_summary") or ""
+    first_route = route(candidates[0].slug, providers) if candidates else None
+    if (
+        s["memory"] and len(history_rows) >= s["history_limit"]
+        and first_route is not None
+    ):
+        history_rows, summary = await _compact(
+            session, first_route[0], first_route[1], candidates[0],
+            chat_id, history_rows, summary,
+        )
+
+    # --- сборка контекста ---
+    msgs = _build_messages(s, history_rows, text, image_b64, mime, context_extra, summary)
+
+    tools = [WEB_SEARCH_TOOL] if s["web_auto"] else None
+    search_budget = SEARCH_BUDGET
 
     # --- генерация (анимация + кнопка «Стоп») ---
     prefix = f"{extra_note} " if extra_note else ""
@@ -219,45 +297,103 @@ async def answer(
     in_tok = out_tok = 0
     tried: list[str] = []
     last_err: Exception | None = None
+    tools = [WEB_SEARCH_TOOL] if s["web_auto"] else None
+    search_budget = SEARCH_BUDGET
+    # провайдеры, чей стрим не разбирает tool-call дельты: авто-инструмент -> нестрим
+    tool_no_stream = ("anthropic", "gemini")
+    want_stream = False
     try:
+        answered = False
         for cand in candidates:
             routed = route(cand.slug, providers)
             if routed is None:
                 continue
             provider, api_model = routed
-            req = ChatRequest(
-                model=api_model, messages=msgs,
-                temperature=s["temperature"],
-                top_p=(s["top_p"] if s.get("top_p") and s["top_p"] != 1.0 else None),
-                max_tokens=s["max_tokens"] or None,
-            )
-            want_stream = s["streaming"] and provider.supports_stream
-            try:
-                async with asyncio.timeout(ANSWER_TIMEOUT_S):
-                    if want_stream:
-                        buf, in_tok, out_tok = await _stream(
-                            status, provider, req, stop_anim, anim, stop_gen
+            current_msgs = msgs
+            for attempt in (1, 2):  # retry той же модели на временной ошибке
+                req = ChatRequest(
+                    model=api_model, messages=current_msgs,
+                    temperature=s["temperature"],
+                    top_p=(s["top_p"] if s.get("top_p") and s["top_p"] != 1.0 else None),
+                    max_tokens=s["max_tokens"] or None,
+                    tools=tools if search_budget > 0 else None,
+                )
+                want_stream = (
+                    s["streaming"] and provider.supports_stream
+                    and not (tools and provider.name in tool_no_stream)
+                )
+                try:
+                    while True:  # цикл инструмента: модель зовёт web_search
+                        if want_stream:
+                            part_buf, call_in, call_out, tcs = await _stream(
+                                status, provider, req, stop_anim, anim, stop_gen
+                            )
+                            # с tool-call'ом buf — преамбула, ответ придёт следующим вызовом
+                            buf = (buf if tcs else "") + part_buf
+                        else:
+                            result = await provider.chat(req)
+                            call_in, call_out = result.input_tokens, result.output_tokens
+                            buf, tcs = result.text, result.tool_calls
+                        in_tok += call_in
+                        out_tok += call_out
+                        if not (tools and tcs and search_budget > 0):
+                            break
+                        tc = tcs[0]
+                        query = str(tc.args.get("query", "")).strip()
+                        if not query:
+                            break
+                        await _stop_thinking(stop_anim, anim)
+                        with contextlib.suppress(TelegramBadRequest):
+                            await status.edit_text(
+                                f"🔍 Ищу: {query[:60]}…", reply_markup=_stop_kb()
+                            )
+                        try:
+                            results = await web_search(cfg, query, 5)
+                        except Exception as e:  # noqa: BLE001
+                            log.warning("web_search упал: %s", e.__class__.__name__)
+                            results = []
+                        result_text = format_results(results) or "(поиск не дал результатов)"
+                        search_budget -= 1
+                        call_id = tc.id or f"{tc.name}:{search_budget}"
+                        current_msgs = current_msgs + [
+                            ChatMessage("tool_call", [], tool_id=call_id, tool_name=tc.name,
+                                        tool_args=json.dumps(tc.args, ensure_ascii=False)),
+                            ChatMessage("tool_result", [Part(text=result_text)], tool_id=call_id,
+                                        tool_name=tc.name),
+                        ]
+                        req = ChatRequest(
+                            model=api_model, messages=current_msgs,
+                            temperature=s["temperature"],
+                            top_p=(s["top_p"] if s.get("top_p") and s["top_p"] != 1.0 else None),
+                            max_tokens=s["max_tokens"] or None,
+                            tools=tools if search_budget > 0 else None,
                         )
-                    else:
-                        result = await provider.chat(req)
-                        if stop_gen.is_set():
-                            raise GenerationStopped
-                        buf, in_tok, out_tok = result.text, result.input_tokens, result.output_tokens
-                model = cand
+                    answered = True
+                    model = cand
+                    break
+                except GenerationStopped:
+                    raise
+                except Exception as e:  # noqa: BLE001
+                    if attempt == 1 and _is_retriable(e):
+                        log.warning("временная ошибка (%s), повтор через %ss",
+                                    e.__class__.__name__, RETRY_PAUSE_S)
+                        with contextlib.suppress(TelegramBadRequest):
+                            await status.edit_text("⏳ Повторяю…", reply_markup=_stop_kb())
+                        await asyncio.sleep(RETRY_PAUSE_S)
+                        continue
+                    tried.append(cand.name)
+                    last_err = e
+                    log.warning("модель %s не ответила: %s: %s", cand.slug, e.__class__.__name__, e)
+                    break  # к следующему кандидату
+            if answered:
                 break
-            except GenerationStopped:
-                raise
-            except Exception as e:  # noqa: BLE001 - пробуем следующего кандидата
-                tried.append(cand.name)
-                last_err = e
-                log.warning("модель %s не ответила: %s: %s", cand.slug, e.__class__.__name__, e)
-                continue
-        else:
+        if not answered:
             # все кандидаты упали
             await _stop_thinking(stop_anim, anim)
             names = ", ".join(tried) or "провайдер"
             detail = f": {last_err}" if last_err else ""
-            await status.edit_text(f"⚠️ Не вышло ({names}){detail}. Попробуйте ещё раз или /model")
+            with contextlib.suppress(TelegramBadRequest):
+                await status.edit_text(f"⚠️ Не вышло ({names}){detail}. Попробуйте ещё раз или /model")
             return
     except GenerationStopped:
         await _stop_thinking(stop_anim, anim)
@@ -283,9 +419,9 @@ async def answer(
         await repo.add_message(session, chat_id, "user", save_label or (text + (" [фото]" if image_b64 else "")))
     await repo.add_message(session, chat_id, "assistant", buf)
 
-    # --- финальный ответ ---
+    # --- финальный ответ (MarkdownV2 с fallback на plain) ---
     full = buf + ("\n\n" + _footer(model, in_tok, out_tok, cost) if in_tok or out_tok else "")
-    parse_mode = "Markdown" if s["markdown"] else None
+    parse_mode = "MarkdownV2" if s["markdown"] else None
     if want_stream:
         # статус «превращается» в ответ ИИ
         try:
@@ -306,10 +442,13 @@ async def _stream(
 ):
     buf = ""
     in_tok = out_tok = 0
+    tool_calls = []
     last_edit = 0.0
     async for chunk in provider.chat_stream(req):
         if stop_gen.is_set():
             raise GenerationStopped
+        if chunk.tool_calls:
+            tool_calls = chunk.tool_calls
         if chunk.delta:
             buf += chunk.delta
             if not stop_anim.is_set():
@@ -324,4 +463,4 @@ async def _stream(
         if chunk.input_tokens or chunk.output_tokens:
             in_tok, out_tok = chunk.input_tokens, chunk.output_tokens
     await _stop_thinking(stop_anim, anim)
-    return buf, in_tok, out_tok
+    return buf, in_tok, out_tok, tool_calls

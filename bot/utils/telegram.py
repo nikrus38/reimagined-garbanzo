@@ -1,7 +1,8 @@
-"""Хелперы отправки: длинные сообщения, безопасный Markdown."""
+"""Хелперы отправки: длинные сообщения, MarkdownV2 (telegramify) с фолбэком."""
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import InlineKeyboardMarkup, Message
+from telegramify_markdown import markdownify
 
 LIMIT = 3800
 
@@ -21,26 +22,75 @@ def split_text(text: str, limit: int = LIMIT) -> list[str]:
     return parts or [""]
 
 
+def _md(text: str) -> str:
+    """LLM-markdown -> валидный Telegram MarkdownV2. Пусто = не отрендерилось."""
+    try:
+        return markdownify(text)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _is_parse_error(e: TelegramBadRequest) -> bool:
+    return "parse" in str(e).lower()
+
+
+def _is_not_modified(e: TelegramBadRequest) -> bool:
+    return "not modified" in str(e).lower()
+
+
 async def _try_edit(msg: Message, text: str, parse_mode: str | None) -> bool:
+    if parse_mode == "MarkdownV2":
+        rendered = _md(text)
+        if rendered:
+            try:
+                await msg.edit_text(rendered, parse_mode="MarkdownV2",
+                                    disable_web_page_preview=True)
+                return True
+            except TelegramBadRequest as e:
+                if _is_not_modified(e):
+                    return True
+                if not _is_parse_error(e):
+                    raise
+        # не отрендерилось или сломанный MarkdownV2 -> чистый текст
+        try:
+            await msg.edit_text(text, disable_web_page_preview=True)
+            return True
+        except TelegramBadRequest as e:
+            if _is_not_modified(e):
+                return True
+            if _is_parse_error(e):
+                return True
+            raise
     try:
         await msg.edit_text(text, parse_mode=parse_mode, disable_web_page_preview=True)
         return True
     except TelegramBadRequest as e:
-        # сломанный Markdown или «не изменилось»
-        if "parse" in str(e).lower():
-            return False
-        if "not modified" in str(e).lower():
+        if _is_parse_error(e):
+            return False  # просим вызывающего отправить без разметки
+        if _is_not_modified(e):
             return True
         raise
 
 
 async def _try_send(bot: Bot, chat_id: int, text: str, parse_mode: str | None,
                     reply_markup: InlineKeyboardMarkup | None = None) -> Message:
+    if parse_mode == "MarkdownV2":
+        rendered = _md(text)
+        if rendered:
+            try:
+                return await bot.send_message(chat_id, rendered, parse_mode="MarkdownV2",
+                                              disable_web_page_preview=True,
+                                              reply_markup=reply_markup)
+            except TelegramBadRequest as e:
+                if not _is_parse_error(e):
+                    raise
+        return await bot.send_message(chat_id, text, disable_web_page_preview=True,
+                                      reply_markup=reply_markup)
     try:
         return await bot.send_message(chat_id, text, parse_mode=parse_mode,
                                       disable_web_page_preview=True, reply_markup=reply_markup)
     except TelegramBadRequest as e:
-        if "parse" in str(e).lower():
+        if _is_parse_error(e):
             return await bot.send_message(chat_id, text, disable_web_page_preview=True,
                                           reply_markup=reply_markup)
         raise
@@ -61,7 +111,6 @@ async def send_long(
     first, rest = chunks[0], chunks[1:]
 
     if target is not None:
-        ok = False
         try:
             ok = await _try_edit(target, first, parse_mode)
         except TelegramBadRequest:
@@ -80,4 +129,4 @@ async def send_long(
         return
 
     for chunk in rest:
-        await _try_send(bot, chat_id, chunk, parse_mode)
+        await _try_send(bot, chat_id, chunk, parse_mode if target is None else None)

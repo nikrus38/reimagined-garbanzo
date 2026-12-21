@@ -42,8 +42,9 @@ def test_funcs_kb_contains_all_toggles():
     s = dict(DEFAULT_SETTINGS)
     kb = _funcs_kb(s)
     labels = [b.text for row in kb.inline_keyboard for b in row]
-    assert len(labels) == 8  # 7 тумблеров + назад
+    assert len(labels) == 9  # 8 тумблеров (вкл. автопоиск) + назад
     assert any("✅" in x for x in labels)
+    assert any("Автопоиск" in x for x in labels)
 
 
 def test_keys_kb_shows_add_and_back():

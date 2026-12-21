@@ -18,8 +18,35 @@ class Part:
 
 @dataclass
 class ChatMessage:
-    role: str  # "system" | "user" | "assistant"
+    role: str  # "system" | "user" | "assistant" | "tool_call" | "tool_result"
     parts: list[Part] = field(default_factory=list)
+    # для role="tool_call": id и имя вызванного инструмента, аргументы
+    # для role="tool_result": id вызова, текст результата в parts[0].text
+    tool_id: str = ""
+    tool_name: str = ""
+    tool_args: str = ""  # JSON-encoded
+
+
+@dataclass
+class ToolCall:
+    id: str = ""
+    name: str = ""
+    args: dict = field(default_factory=dict)
+
+
+# канонический (внутренний) формат инструмента; вендоры конвертируют сами
+WEB_SEARCH_TOOL = {
+    "name": "web_search",
+    "description": (
+        "Поиск в интернете. Вызывай, когда ответ зависит от свежих данных "
+        "(новости, курсы, события, факты после твоей отсечки знаний), которых нет в диалоге."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {"query": {"type": "string", "description": "поисковый запрос"}},
+        "required": ["query"],
+    },
+}
 
 
 @dataclass
@@ -29,6 +56,7 @@ class ChatRequest:
     temperature: float | None = None
     top_p: float | None = None
     max_tokens: int | None = None
+    tools: list[dict] | None = None  # канонический формат: WEB_SEARCH_TOOL и т.п.
 
 
 @dataclass
@@ -36,14 +64,16 @@ class ChatResult:
     text: str = ""
     input_tokens: int = 0
     output_tokens: int = 0
+    tool_calls: list[ToolCall] = field(default_factory=list)
 
 
 @dataclass
 class StreamChunk:
-    """Дельта стрима; в последнем чанке приходят только токены."""
+    """Дельта стрима; в последнем чанке приходят токены и/или вызовы инструментов."""
     delta: str = ""
     input_tokens: int = 0
     output_tokens: int = 0
+    tool_calls: list["ToolCall"] = field(default_factory=list)
 
 
 class ProviderError(Exception):

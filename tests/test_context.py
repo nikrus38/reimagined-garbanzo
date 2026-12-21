@@ -102,6 +102,25 @@ def test_builder_context_extra_part():
     assert msgs[0].parts[1].text == "СОДЕРЖИМОЕ ФАЙЛА"
 
 
+def test_builder_summary_injected_as_system():
+    s = dict(DEFAULT_SETTINGS)
+    s["history_summary"] = "пользователь обсуждал проект «Альфа»"
+    msgs = _build_messages(s, [], "вопрос", summary=s["history_summary"])
+    sys_msgs = [m for m in msgs if m.role == "system"]
+    assert len(sys_msgs) == 1
+    assert "проект «Альфа»" in sys_msgs[0].parts[0].text
+    assert sys_msgs[0].parts[0].text.startswith("Сводка")
+
+
+def test_builder_summary_skipped_when_memory_off():
+    s = dict(DEFAULT_SETTINGS)
+    s["memory"] = False
+    s["history_summary"] = "старое резюме"
+    msgs = _build_messages(s, [], "вопрос", summary=s["history_summary"])
+    assert not any(m.role == "system" and "Сводка" in (m.parts[0].text if m.parts else "")
+                   for m in msgs)
+
+
 def test_builder_no_system_when_prompt_empty():
     s = dict(DEFAULT_SETTINGS)
     assert s["system_prompt"] == ""

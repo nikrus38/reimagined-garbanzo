@@ -15,6 +15,7 @@ dependencies = [
     "httpx>=0.28",
     "cryptography>=42",
     "pypdf>=5",
+    "telegramify-markdown>=0.5",
 ]
 
 [project.optional-dependencies]

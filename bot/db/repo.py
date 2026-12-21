@@ -23,8 +23,10 @@ DEFAULT_SETTINGS: dict = {
     "max_tokens": 0,         # 0 = дефолт провайдера
     "system_prompt": "",
     "history_limit": 20,     # сколько последних сообщений помнить
+    "history_summary": "",    # резюме старой части диалога (компакция)
     "style_name": "",        # выбранный пресет промпта (для отображения)
     "memory_facts": [],      # долговременные факты о пользователе (инжектятся в промпт)
+    "web_auto": True,        # автопоиск: модель сама решает, когда звать web_search
 }
 
 
@@ -103,6 +105,20 @@ async def last_user_text(s: AsyncSession, chat_id: int) -> str | None:
     )
     row = res.scalar_one_or_none()
     return row.content if row else None
+
+
+async def keep_last_messages(s: AsyncSession, chat_id: int, keep: int) -> None:
+    """Оставить последние `keep` сообщений, старые удалить (после свёртки в резюме)."""
+    res = await s.execute(
+        select(MessageRow.id).where(MessageRow.chat_id == chat_id)
+        .order_by(MessageRow.id.desc()).limit(keep)
+    )
+    ids = [r[0] for r in res.all()]
+    if ids:
+        await s.execute(
+            delete(MessageRow).where(MessageRow.chat_id == chat_id, MessageRow.id.not_in(ids))
+        )
+        await s.commit()
 
 
 async def pop_last_user(s: AsyncSession, chat_id: int) -> MessageRow | None:

@@ -74,6 +74,14 @@ async def test_pop_last_user(session):
     assert await repo.pop_last_user(session, 999) is None
 
 
+async def test_keep_last_messages(session):
+    for i in range(10):
+        await repo.add_message(session, 1, "user", f"m{i}")
+    await repo.keep_last_messages(session, 1, keep=3)
+    rows = await repo.get_history(session, 1, 10)
+    assert [r.content for r in rows] == ["m7", "m8", "m9"]  # последние 3, порядок сохранён
+
+
 async def test_usage_sums(session):
     await repo.add_usage(session, "openai/gpt-4o", 100, 200, 0.01)
     await repo.add_usage(session, "openai/gpt-4o", 50, 50, 0.005)

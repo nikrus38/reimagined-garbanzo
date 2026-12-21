@@ -18,6 +18,7 @@ SETTINGS_META: list[tuple[str, str]] = [
     ("markdown", "Markdown в ответах"),
     ("memory", "Память диалога"),
     ("auto_route", "Автовыбор модели под задачу"),
+    ("web_auto", "🔍 Автопоиск (модель сама ищет)"),
 ]
 
 

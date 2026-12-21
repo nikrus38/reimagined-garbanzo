@@ -3,7 +3,7 @@ from typing import AsyncIterator
 
 from anthropic import AsyncAnthropic
 
-from .base import ChatRequest, ChatResult, LLMProvider, ProviderError, StreamChunk
+from .base import ChatRequest, ChatResult, LLMProvider, ProviderError, StreamChunk, ToolCall
 
 
 def to_anthropic_payload(messages) -> tuple[str, list[dict]]:
@@ -14,6 +14,24 @@ def to_anthropic_payload(messages) -> tuple[str, list[dict]]:
     out = []
     for m in messages:
         if m.role == "system":
+            continue
+        if m.role == "tool_call":
+            out.append({
+                "role": "assistant",
+                "content": [{
+                    "type": "tool_use",
+                    "id": m.tool_id,
+                    "name": m.tool_name,
+                    "input": _safe_json(m.tool_args),
+                }],
+            })
+            continue
+        if m.role == "tool_result":
+            text = "\n".join(p.text for p in m.parts if p.kind == "text")
+            out.append({
+                "role": "user",
+                "content": [{"type": "tool_result", "tool_use_id": m.tool_id, "content": text}],
+            })
             continue
         content = []
         for p in m.parts:
@@ -29,6 +47,21 @@ def to_anthropic_payload(messages) -> tuple[str, list[dict]]:
             "content": content or [{"type": "text", "text": ""}],
         })
     return system, out
+
+
+def _safe_json(raw: str) -> dict:
+    import json
+    try:
+        return json.loads(raw) if raw else {}
+    except (ValueError, TypeError):
+        return {}
+
+
+def to_anthropic_tools(tools: list[dict] | None) -> list[dict] | None:
+    if not tools:
+        return None
+    return [{"name": t["name"], "description": t["description"], "input_schema": t["parameters"]}
+            for t in tools]
 
 
 class AnthropicProvider(LLMProvider):
@@ -50,6 +83,9 @@ class AnthropicProvider(LLMProvider):
             kw["temperature"] = req.temperature
         if req.top_p is not None:
             kw["top_p"] = req.top_p
+        tools = to_anthropic_tools(req.tools)
+        if tools:
+            kw["tools"] = tools
         return kw
 
     async def chat(self, req: ChatRequest) -> ChatResult:
@@ -58,7 +94,12 @@ class AnthropicProvider(LLMProvider):
         except Exception as e:  # noqa: BLE001
             raise ProviderError(f"anthropic: {e}") from e
         text = "".join(getattr(b, "text", "") for b in resp.content if b.type == "text")
-        return ChatResult(text=text, input_tokens=resp.usage.input_tokens, output_tokens=resp.usage.output_tokens)
+        tool_calls = [
+            ToolCall(id=b.id, name=b.name, args=dict(b.input or {}))
+            for b in resp.content if b.type == "tool_use"
+        ]
+        return ChatResult(text=text, input_tokens=resp.usage.input_tokens,
+                          output_tokens=resp.usage.output_tokens, tool_calls=tool_calls)
 
     async def chat_stream(self, req: ChatRequest) -> AsyncIterator[StreamChunk]:
         in_tok = out_tok = 0
