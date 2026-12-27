@@ -170,11 +170,16 @@ class Panel:
         return _json({"ok": True})
 
     async def handle_token(self, request: web.Request) -> web.Response:
-        """Токен для туннель-скрипта: только с localhost без Auth header."""
-        if request.headers.get("Authorization"):
-            return _json({"error": "уже авторизован"}, status=403)
-        if request.remote not in ("127.0.0.1", "::1"):
-            return _json({"error": "только localhost"}, status=403)
+        """Токен для туннель-скрипта: только изнутри контейнера (не через туннель)."""
+        # проверяем что запрос пришёл изнутри Docker-сети (не через публичный туннель)
+        peer = request.remote or ""
+        import ipaddress
+        try:
+            ip = ipaddress.ip_address(peer)
+            if not (ip.is_private or ip.is_loopback):
+                return _json({"error": "только изнутри"}, status=403)
+        except ValueError:
+            return _json({"error": "только изнутри"}, status=403)
         return _json({"token": get_internal_token()})
 
     async def handle_set_url(self, request: web.Request) -> web.Response:
