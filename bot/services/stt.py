@@ -21,14 +21,14 @@ class SttError(Exception):
     """Ни один движок не справился."""
 
 
-def choose_engine(cfg: Settings, providers: dict) -> str:
-    """Какой движок пробуем первым. Чистая функция."""
+def choose_engine(cfg: Settings, providers: dict, uid: int = 0) -> str:
+    """Какой движок пробуем первым. Чистая функция. env-ключ — только владельцу."""
     if "groq" in providers:
         return "groq"
     if "openai" in providers:
         return "openai"
-    if cfg.groq_api_key:
-        return "groq_env"
+    if cfg.groq_api_key and uid == cfg.owner_id:
+        return "groq_env"  # env-ключ не тратим на чужих (audit finding 13/21)
     return "local"
 
 
@@ -59,9 +59,9 @@ async def _local_transcribe(audio: bytes, cfg: Settings) -> str:
     return await asyncio.to_thread(run)
 
 
-async def transcribe(audio: bytes, cfg: Settings, providers: dict) -> str:
-    """Текст из голосового. Свой groq -> свой openai -> env-groq (владелец) -> локально."""
-    engine = choose_engine(cfg, providers)
+async def transcribe(audio: bytes, cfg: Settings, providers: dict, uid: int = 0) -> str:
+    """Текст из голосового. Свой groq -> свой openai -> env-groq (ТОЛЬКО владелец) -> локально."""
+    engine = choose_engine(cfg, providers, uid)
     order = [engine] + [e for e in ("groq", "openai", "groq_env", "local") if e != engine]
     errors: list[str] = []
     for name in order:
@@ -75,8 +75,8 @@ async def transcribe(audio: bytes, cfg: Settings, providers: dict) -> str:
                     continue
                 return await providers["openai"].transcribe(audio, "audio/ogg")
             if name == "groq_env":
-                if not cfg.groq_api_key:
-                    continue
+                if not cfg.groq_api_key or uid != cfg.owner_id:
+                    continue  # env-ключ — только владелец (audit finding 13/21)
                 from openai import AsyncOpenAI
                 client = AsyncOpenAI(api_key=cfg.groq_api_key,
                                      base_url="https://api.groq.com/openai/v1")

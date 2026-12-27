@@ -167,7 +167,7 @@ async def _stop_thinking(stop: asyncio.Event, anim: asyncio.Task) -> None:
 
 
 async def _compact(
-    session, provider: LLMProvider, api_model: str, model: ModelInfo,
+    session, uid: int, provider: LLMProvider, api_model: str, model: ModelInfo,
     chat_id: int, rows, old_summary: str,
 ):
     """Свёртка: всё кроме последних COMPACT_KEEP сообщений -> резюме.
@@ -275,7 +275,7 @@ async def answer(
         and first_route is not None
     ):
         history_rows, summary = await _compact(
-            session, first_route[0], first_route[1], candidates[0],
+            session, uid, first_route[0], first_route[1], candidates[0],
             chat_id, history_rows, summary,
         )
 
@@ -384,7 +384,8 @@ async def answer(
                         continue
                     tried.append(cand.name)
                     last_err = e
-                    log.warning("модель %s не ответила: %s: %s", cand.slug, e.__class__.__name__, e)
+                    # лог: только класс и модель, НЕ тело ошибки (audit finding 23)
+                    log.warning("модель %s не ответила: %s", cand.slug, e.__class__.__name__)
                     break  # к следующему кандидату
             if answered:
                 break

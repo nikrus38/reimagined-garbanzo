@@ -20,7 +20,9 @@ def test_engine_choice_openai_when_no_groq():
 
 
 def test_engine_choice_env_groq():
-    assert stt.choose_engine(_cfg(groq_api_key="gsk-x"), {}) == "groq_env"
+    assert stt.choose_engine(_cfg(groq_api_key="gsk-x", owner_id=1), {}, uid=1) == "groq_env"
+    # ????? ? env ?? ??????
+    assert stt.choose_engine(_cfg(groq_api_key="gsk-x", owner_id=1), {}, uid=2) == "local"
 
 
 def test_engine_choice_local_when_nothing():

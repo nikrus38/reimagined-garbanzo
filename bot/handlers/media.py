@@ -16,6 +16,7 @@ from ..db import repo
 from ..providers.base import LLMProvider, ProviderError
 from ..services import chat_service
 from ..services.websearch import format_results, web_search
+from ..utils.urlguard import safe_get
 from ..utils.webtext import html_to_text
 
 router = Router(name="media")
@@ -88,12 +89,13 @@ async def cmd_url(message: Message, command: CommandObject, session: AsyncSessio
         return
     status = await message.answer("🔗 Открываю страницу…")
     try:
-        async with httpx.AsyncClient(timeout=20, follow_redirects=True) as http:
-            resp = await http.get(
-                url, headers={"User-Agent": "Mozilla/5.0 (compatible; personal-ai-bot)"}
-            )
-            resp.raise_for_status()
-            content = html_to_text(resp.text, limit=MAX_URL_CHARS)
+        # SSRF fix: safe_get проверяет хост и каждый redirect-хоп
+        resp = await safe_get(url, timeout=20)
+        resp.raise_for_status()
+        content = html_to_text(resp.text, limit=MAX_URL_CHARS)
+    except ValueError as e:
+        await status.edit_text(f"⚠️ {e}")
+        return
     except Exception as e:  # noqa: BLE001
         await status.edit_text(f"⚠️ Страница не открылась: {e.__class__.__name__}")
         return

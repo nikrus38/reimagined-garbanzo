@@ -3,6 +3,7 @@
 Чужим доступен только /start (хендлер сам проверит инвайт-код),
 все прочие апдейты молча игнорируются. Пропущенным кладём uid в data.
 """
+import re
 from typing import Any, Awaitable, Callable
 
 from aiogram import BaseMiddleware
@@ -29,10 +30,9 @@ class WhitelistMiddleware(BaseMiddleware):
         if user.id == self.owner_id or await repo.is_whitelisted(session, user.id):
             data["uid"] = user.id
             return await handler(event, data)
-        # чужой: пропускаем только /start — хендлер проверит инвайт-код
-        message = getattr(event, "message", None) or event
-        text = getattr(message, "text", "") or ""
-        if text.startswith("/start"):
+        # точный матч команды /start (audit finding 19: prefix-обход)
+        text = (getattr(event, "text", "") or "")
+        if re.match(r"^/start(?:\s|$|@)", text):
             data["uid"] = user.id
             return await handler(event, data)
         return None

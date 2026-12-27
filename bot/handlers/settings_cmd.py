@@ -555,11 +555,14 @@ async def on_key_text(message: Message, state: FSMContext, session: AsyncSession
     spawn(_delete_later(ok, 60))
 
 
-# нетекст во время ввода ключа/промпта/факта — отменяем состояние
+# нетекст во время ввода ключа/промпта/факта — отменяем состояние,
+# НО удаляем сообщение (в нём может быть ключ на скриншоте — audit finding 18)
 @router.message(StateFilter(PanelStates.wait_key))
 @router.message(StateFilter(PanelStates.wait_system))
 @router.message(StateFilter(PanelStates.wait_fact))
 async def on_state_non_text(message: Message, state: FSMContext):
+    with contextlib.suppress(Exception):
+        await message.delete()  # finding 18: ключ не-текстом тоже удаляем
     await state.clear()
     await message.answer("Ввод отменён. Откройте панель заново: /panel")
 

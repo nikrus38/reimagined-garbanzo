@@ -20,6 +20,14 @@ class OpencodeProvider(LLMProvider):
     name = "opencode"
     supports_stream = False
 
+    def _safe_cwd(self) -> Path:
+        """Изолированная пустая директория для агента (audit finding 8)."""
+    def _safe_cwd(self) -> Path:
+        """Изолированная пустая директория для агента (audit finding 8)."""
+        import tempfile
+        d = Path(tempfile.mkdtemp(prefix="opencode-agent-"))
+        return d
+
     def _exe(self) -> str:
         exe = shutil.which("opencode")
         if not exe:
@@ -38,7 +46,10 @@ class OpencodeProvider(LLMProvider):
                 self._exe(), "run", "--format", "json", prompt,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                cwd=Path.cwd(),
+                # audit finding 8: изолированный cwd — НЕ рядом с secret.key/БД
+                cwd=str(self._safe_cwd()),
+                env={"PATH": "/usr/local/bin:/usr/bin:/bin",
+                     "HOME": str(self._safe_cwd())},
             )
         except OSError as e:
             raise ProviderError(f"opencode: {e}") from e

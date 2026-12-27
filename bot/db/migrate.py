@@ -51,15 +51,28 @@ def _migrate_sync(sync_conn, owner_id: int) -> None:
         sync_conn.execute(text("DROP TABLE settings"))
         sync_conn.execute(text("ALTER TABLE settings_new RENAME TO settings"))
 
-    # 3. ключи провайдеров из settings -> provider_keys (владелец)
+    # 3. ключи провайдеров из settings -> provider_keys (владелец), с шифрованием
     moved = sync_conn.execute(text(
         "INSERT OR IGNORE INTO provider_keys (user_id, provider, token, updated_at) "
         "SELECT :u, substr(key, 14), value, CURRENT_TIMESTAMP "
         "FROM settings WHERE key LIKE 'provider\\_key:%' ESCAPE '\\'"
     ), {"u": owner_id}).rowcount
     if moved:
+        # расшифровываем старые plaintext-значения и шифруем Fernet (audit finding 17)
+        from ..services.secrets import decrypt, encrypt
+        rows = sync_conn.execute(text(
+            "SELECT provider, token FROM provider_keys WHERE user_id = :u"
+        ), {"u": owner_id}).fetchall()
+        for provider, token in rows:
+            plain = decrypt(token)
+            if plain is None:
+                # plaintext-ключ (не Fernet-шифртекст) — шифруем заново
+                sync_conn.execute(
+                    text("UPDATE provider_keys SET token = :t WHERE user_id = :u AND provider = :p"),
+                    {"t": encrypt(token), "u": owner_id, "p": provider},
+                )
         sync_conn.execute(text("DELETE FROM settings WHERE key LIKE 'provider\\_key:%' ESCAPE '\\'"))
-        log.info("миграция: %d ключ(ей) провайдеров перенесено владельцу", moved)
+        log.info("миграция: %d ключ(ей) провайдеров перенесено и зашифровано владельцу", moved)
 
     # 4. messages/usage: колонка user_id
     for table in ("messages", "usage"):

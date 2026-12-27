@@ -2,16 +2,22 @@
 модели с сравнением, баланс, пользователи (владелец).
 
 Безопасность:
-- каждый запрос к /api валидирует подпись initData (HMAC-SHA256 от BOT_TOKEN)
-  и требует принадлежности к белому списку;
+- каждый запрос к /api валидирует подпись initData (HMAC-SHA256 от BOT_TOKEN),
+  проверяет свежесть auth_date (24ч) и принадлежность к белому списку;
 - ключи приходят по HTTPS-туннелю, шифруются Fernet и наружу отдаются только маской;
-- /internal/* — только с localhost (туннель сообщает публичный URL боту).
+- /internal/* требует bearer-токен, генерируемый при старте (закрывает
+  подмену кнопки меню через туннель — audit finding 3/5/6);
+- модельные slug'и фильтруются по charset до попадания в SPA (audit finding 4, XSS);
+- CSP заголовок на странице.
 """
 import contextlib
 import hashlib
 import hmac
 import json
 import logging
+import re
+import secrets as pysecrets
+import time
 from urllib.parse import parse_qsl
 
 from aiohttp import web
@@ -30,10 +36,31 @@ from .balance import render_report
 log = logging.getLogger(__name__)
 
 TOGGLE_KEYS = tuple(k for k, _ in SETTINGS_META)
+INITDATA_MAX_AGE_S = 24 * 3600  # freshness: подпись живёт сутки
+SLUG_SAFE = re.compile(r"^[A-Za-z0-9._:@/\-]+$")  # charset для модельных slug'ов (XSS fix)
+CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'"
+)
+
+# токен для /internal/*: генерируется при старте, передаётся туннель-скрипту
+_internal_token: str = ""
+
+# зарезервированные имена — нельзя использовать для своих агрегаторов
+RESERVED_PROVIDER_NAMES = frozenset(
+    {"openai", "openrouter", "anthropic", "gemini", "groq", "ollama", "opencode", "compat"}
+)
+
+
+def get_internal_token() -> str:
+    global _internal_token
+    if not _internal_token:
+        _internal_token = pysecrets.token_urlsafe(32)
+    return _internal_token
 
 
 def validate_init_data(init_data: str, bot_token: str) -> dict | None:
-    """Проверка подписи initData (алгоритм Telegram). None = отвергнуто."""
+    """Проверка подписи initData + свежесть auth_date. None = отвергнуто."""
     try:
         pairs = dict(parse_qsl(init_data, keep_blank_values=True))
         received = pairs.pop("hash", "")
@@ -43,6 +70,11 @@ def validate_init_data(init_data: str, bot_token: str) -> dict | None:
         secret = hmac.new(b"WebAppData", bot_token.encode(), hashlib.sha256).digest()
         calc = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(calc, received):
+            return None
+        # freshness: отвергаем подписи старше суток (audit finding 20)
+        auth_date = pairs.get("auth_date")
+        if auth_date and time.time() - float(auth_date) > INITDATA_MAX_AGE_S:
+            log.warning("initData отвергнут: подпись старше %ss", INITDATA_MAX_AGE_S)
             return None
         return pairs
     except Exception:  # noqa: BLE001
@@ -55,25 +87,26 @@ async def set_menu_button(bot, url: str) -> None:
     )
 
 
-def _is_local(peer: str | None) -> bool:
-    """loopback или приватный диапазон (в Docker запрос туннеля приходит с моста)."""
-    if not peer:
-        return False
-    if peer in ("127.0.0.1", "::1"):
-        return True
-    try:
-        import ipaddress
-        ip = ipaddress.ip_address(peer)
-        return ip.is_private or ip.is_link_local
-    except ValueError:
-        return False
+def _json(data, status=200) -> web.Response:
+    return web.json_response(
+        data, status=status,
+        headers={"Content-Security-Policy": CSP},
+        dumps=lambda o: json.dumps(o, ensure_ascii=False),
+    )
+
+
+def _has_internal_token(request) -> bool:
+    """Bearer-токен на /internal/* (передаётся туннель-скриптом)."""
+    auth = request.headers.get("Authorization", "")
+    return bool(_internal_token) and hmac.compare_digest(auth, f"Bearer {_internal_token}")
+
+
+def _safe_slug(slug: str) -> str:
+    """Валидный для отображения slug или безопасная маска (XSS fix)."""
+    return slug if SLUG_SAFE.match(slug) else re.sub(r"[^A-Za-z0-9._:@\-]", "_", slug)
 
 
 # ---------------- API ----------------
-
-def _json(data, status=200) -> web.Response:
-    return web.json_response(data, status=status, dumps=lambda o: json.dumps(o, ensure_ascii=False))
-
 
 class Panel:
     """Сборка aiohttp-приложения; держит ссылки на bot/pool/cfg."""
@@ -82,6 +115,7 @@ class Panel:
         self.cfg = cfg
         self.bot = bot
         self.pool = pool
+        get_internal_token()
 
     def make_app(self) -> web.Application:
         app = web.Application()
@@ -91,6 +125,7 @@ class Panel:
         app.add_routes([
             web.get("/", self.handle_index),
             web.get("/healthz", self.handle_health),
+            web.get("/internal/token", self.handle_token),
             web.post("/api/state", self.handle_state),
             web.post("/api/toggle", self.handle_toggle),
             web.post("/api/profile", self.handle_profile),
@@ -128,14 +163,23 @@ class Panel:
     # --- базовые ---
 
     async def handle_index(self, _request) -> web.Response:
-        return web.Response(text=PAGE, content_type="text/html", charset="utf-8")
+        return web.Response(text=PAGE, content_type="text/html", charset="utf-8",
+                            headers={"Content-Security-Policy": CSP})
 
     async def handle_health(self, _request) -> web.Response:
         return _json({"ok": True})
 
-    async def handle_set_url(self, request: web.Request) -> web.Response:
-        if not _is_local(request.remote):
+    async def handle_token(self, request: web.Request) -> web.Response:
+        """Токен для туннель-скрипта: только с localhost без Auth header."""
+        if request.headers.get("Authorization"):
+            return _json({"error": "уже авторизован"}, status=403)
+        if request.remote not in ("127.0.0.1", "::1"):
             return _json({"error": "только localhost"}, status=403)
+        return _json({"token": get_internal_token()})
+
+    async def handle_set_url(self, request: web.Request) -> web.Response:
+        if not _has_internal_token(request):
+            return _json({"error": "требуется internal-токен"}, status=403)
         url = request.query.get("url", "")
         if not url.startswith("https://"):
             return _json({"error": "нужен https URL"}, status=400)
@@ -144,16 +188,12 @@ class Panel:
         log.info("panel url -> %s", url)
         return _json({"ok": True})
 
-    # --- состояние (всё для вкладок) ---
+    # --- состояние ---
 
     async def handle_state(self, request: web.Request) -> web.Response:
         uid, session = await self._user(request)
         if uid is None:
             return _json({"error": "нет доступа"}, status=403)
-        try:
-            body = await request.json()
-        except ValueError:
-            body = {}
         cfg = self.cfg
         s = await repo.load_settings(session, uid)
         providers = await usercontext.get_providers(session, cfg, uid)
@@ -170,9 +210,11 @@ class Panel:
         models_out = []
         for m in catalog.models:
             models_out.append({
-                "slug": m.slug, "name": m.name, "badges": m.badges(),
+                "slug": _safe_slug(m.slug),  # XSS fix: валидный charset
+                "name": _safe_slug(m.name),
+                "badges": m.badges(),
                 "context": m.context_window, "in": m.input_cost, "out": m.output_cost,
-                "usable": m in models or m.slug in {x.slug for x in models},
+                "usable": m.slug in {x.slug for x in models},
                 "cur": m.slug == s.get("current_model"),
             })
         users_out, invites_out = [], []
@@ -281,8 +323,14 @@ class Panel:
         name = str(body.get("name", "")).lower().strip()[:30]
         base_url = str(body.get("base_url", "")).strip()
         key = str(body.get("key", "")).strip()
+        # SSRF fix: валидация хоста + запрет зарезервированных имён (finding 7)
+        from ..utils.urlguard import is_private_target
+        if name in RESERVED_PROVIDER_NAMES:
+            return _json({"error": f"«{name}» — зарезервированное имя, выберите другое"}, status=400)
         if not name.isalnum() or not base_url.startswith(("http://", "https://")) or len(key) < 8:
             return _json({"error": "имя (латиницей), https://… и ключ"}, status=400)
+        if is_private_target(base_url):
+            return _json({"error": "base_url указывает на приватный/внутренний адрес"}, status=400)
         from ..services.secrets import add_agg
         await add_agg(session, uid, name, base_url, key)
         usercontext.invalidate_catalogs()
@@ -350,18 +398,13 @@ class Panel:
         return _json({"ok": True})
 
 
-def _decrypt_safe(token: str) -> str:
-    from ..services.secrets import decrypt
-    return decrypt(token) or ""
-
-
 async def start_panel(cfg: Settings, bot, pool) -> web.AppRunner:
     panel = Panel(cfg, bot, pool)
     runner = web.AppRunner(panel.make_app())
     await runner.setup()
     site = web.TCPSite(runner, cfg.panel_bind, cfg.panel_port)
     await site.start()
-    log.info("панель слушает %s:%s", cfg.panel_bind, cfg.panel_port)
+    log.info("панель слушает %s:%s (internal-токен активен)", cfg.panel_bind, cfg.panel_port)
     return runner
 
 
@@ -377,13 +420,11 @@ PAGE = r"""<!doctype html>
   --bg:#15171C;--card:#1E2128;--line:#2A2E36;--inb:#5E6572;
   --tx:#E9ECF2;--tx2:#A6ADBA;--acc:#F5A86E;--acc-tx:#15171C;
   --ok:#5BB98C;--bad:#F08484;--on-t:#6B4A2F;--on-h:#F5A86E;--off-t:#32363F;--off-h:#A6ADBA;
-  --shadow:0 4px 16px rgba(0,0,0,.35);
 }
 html[data-theme="light"]{
   --bg:#FAF9F6;--card:#FFFFFF;--line:#E7E4DE;--inb:#8A877F;
   --tx:#2B2F36;--tx2:#5C6470;--acc:#A85A28;--acc-tx:#FFFFFF;
   --ok:#1E7A4C;--bad:#C23A3A;--on-t:#C97E45;--on-h:#FFFFFF;--off-t:#D8D4CC;--off-h:#FFFFFF;
-  --shadow:0 4px 14px rgba(60,50,30,.12);
 }
 *{box-sizing:border-box;margin:0;padding:0}
 body{font:15px/1.5 -apple-system,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--tx);
@@ -391,10 +432,8 @@ body{font:15px/1.5 -apple-system,'Segoe UI',Roboto,sans-serif;background:var(--b
 header{position:sticky;top:0;z-index:5;background:var(--bg);padding:14px 16px 10px;
   display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line)}
 header h1{font-size:17px;font-weight:650}
-header .tools{display:flex;gap:8px;align-items:center}
 .tbtn{background:var(--card);border:1px solid var(--line);color:var(--tx2);border-radius:10px;
   padding:6px 10px;font-size:13px;cursor:pointer}
-.tbtn.on{color:var(--acc);border-color:var(--acc)}
 nav{position:fixed;bottom:0;left:0;right:0;z-index:6;background:var(--card);
   border-top:1px solid var(--line);display:flex;overflow-x:auto;padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
 nav button{flex:1 0 20%;background:none;border:0;color:var(--tx2);font-size:10.5px;
@@ -408,9 +447,9 @@ main{max-width:680px;margin:0 auto;padding:14px 16px}
 .row{display:flex;justify-content:space-between;align-items:center;padding:11px 0;border-bottom:1px solid var(--line);gap:10px}
 .row:last-child{border-bottom:0}
 .sw{flex:0 0 auto;width:46px;height:27px;border-radius:99px;border:1px solid var(--inb);
-  background:var(--off-t);position:relative;cursor:pointer;transition:background .18s,border-color .18s}
+  background:var(--off-t);position:relative;cursor:pointer;transition:background .18s}
 .sw i{position:absolute;top:2.5px;left:3px;width:19px;height:19px;border-radius:50%;
-  background:var(--off-h);transition:left .18s,background .18s}
+  background:var(--off-h);transition:left .18s}
 .sw.on{background:var(--on-t);border-color:var(--on-t)}
 .sw.on i{left:22px;background:var(--on-h)}
 button.act{background:var(--acc);color:var(--acc-tx);border:0;border-radius:12px;
@@ -428,11 +467,8 @@ textarea{min-height:88px;resize:vertical}
 .mrow:last-child{border-bottom:0}
 .badge{font-size:11.5px}
 .price{color:var(--tx2);font-size:12px}
-.tabbar{display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap}
-.tabbar .chip.sel{background:var(--acc);color:var(--acc-tx);border-color:var(--acc)}
-.cmp{border:1.5px solid var(--acc);border-radius:16px}
 .cmpbox{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.cmpbox .mrow{border:1px solid var(--line);border-radius:12px;padding:10px;margin:0}
+.cmpbox .mrow{border:1.5px solid var(--acc);border-radius:12px;padding:10px;margin:0}
 .del{background:none;border:0;color:var(--bad);cursor:pointer;font-size:13px}
 .inv{font-family:ui-monospace,monospace;font-size:16px;letter-spacing:2px;color:var(--acc);font-weight:700}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:88px;z-index:9;
@@ -449,9 +485,7 @@ textarea{min-height:88px;resize:vertical}
 
 <header>
   <h1>🤖 Панель</h1>
-  <div class="tools">
-    <button class="tbtn" id="themeBtn" onclick="flipTheme()">🌙</button>
-  </div>
+  <div class="tools"><button class="tbtn" id="themeBtn" onclick="flipTheme()">🌙</button></div>
 </header>
 
 <div id="wizard">
@@ -476,11 +510,9 @@ textarea{min-height:88px;resize:vertical}
 <script>
 const wa = window.Telegram.WebApp; wa.ready(); wa.expand();
 const $ = id => document.getElementById(id);
-const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let S = null;               // state с сервера
-let tab = 'profile';        // текущая вкладка
-let compare = new Set();    // slug'и для сравнения
-let myTheme = '';           // '' = как в Telegram
+// XSS fix: экранируем ВСЁ, включая JS-строковые кавычки (находитка 4)
+const esc = s => String(s==null?'':s).replace(/[&<>"'\`\\]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','`':'&#96;','\\':'&#92;'}[c]));
+let S = null, tab = 'profile', compare = new Set(), myTheme = '';
 
 const TABS = [
   ['profile','🧑','Профиль'], ['funcs','⚙️','Функции'], ['keys','🔑','Ключи'],
@@ -516,7 +548,6 @@ function nav(){
       <span class="ic">${ic}</span>${ti}</button>`).join('');
 }
 function go(id){ tab=id; nav(); render(); window.scrollTo({top:0}); }
-
 function render(){
   for(const [id] of TABS) { const el=$('tab-'+id); if(el) el.hidden = (id!==tab); }
   const R = {profile:rProfile, funcs:rFuncs, keys:rKeys, models:rModels, balance:rBalance, users:rUsers};
@@ -556,14 +587,14 @@ async function saveBudget(){ const v=parseFloat(($('bud').value||'0').replace(',
   await save('profile',{budget:v}); toast('Бюджет: $'+v); }
 
 // ---------- Функции ----------
-const FNAMES = {vision:'📷 Чтение фото (vision + OCR)', voice:'🎙 Голос → текст',
+const FNAMES = {vision:'📷 Чтение фото', voice:'🎙 Голос → текст',
   image_gen:'🎨 Генерация картинок', streaming:'⚡ Стриминг ответов',
   markdown:'📝 Markdown в ответах', memory:'🧠 Память диалога',
-  auto_route:'🧭 Автовыбор модели под задачу', web_auto:'🔍 Автопоиск (модель сама ищет)'};
+  auto_route:'🧭 Автовыбор модели', web_auto:'🔍 Автопоиск'};
 function rFuncs(){
   $('tab-funcs').innerHTML = `<div class="card"><h2>Функции бота</h2>` +
-    Object.entries(S.settings).map(([k,v]) => `<div class="row"><span>${FNAMES[k]||k}</span>
-      <div class="sw ${v?'on':''}" onclick="tog('${k}')"><i></i></div></div>`).join('') +
+    Object.entries(S.settings).map(([k,v]) => `<div class="row"><span>${FNAMES[k]||esc(k)}</span>
+      <div class="sw ${v?'on':''}" onclick="tog('${esc(k)}')"><i></i></div></div>`).join('') +
     `</div>`;
 }
 async function tog(k){ const v=!S.settings[k]; S.settings[k]=v; render();
@@ -573,9 +604,9 @@ async function tog(k){ const v=!S.settings[k]; S.settings[k]=v; render();
 function rKeys(){
   const provs = {openai:'OpenAI', openrouter:'OpenRouter', anthropic:'Anthropic', gemini:'Gemini', groq:'Groq (Whisper бесплатно)'};
   const keyRows = Object.entries(S.keys).map(([p,m]) => m
-    ? `<div class="row"><span>${provs[p]||p}</span><span class="price">${esc(m)}</span></div>`
-    : `<div class="row"><span>${provs[p]||p}</span>
-        <button class="ghost" onclick="addKey('${p}')">➕ добавить</button></div>`).join('');
+    ? `<div class="row"><span>${esc(provs[p]||p)}</span><span class="price">${esc(m)}</span></div>`
+    : `<div class="row"><span>${esc(provs[p]||p)}</span>
+        <button class="ghost" onclick="addKey('${esc(p)}')">➕ добавить</button></div>`).join('');
   const aggRows = S.aggs.map(a=>`<div class="row">
       <span>${esc(a.name)}<div class="price">${esc(a.base_url)} · ${esc(a.key_mask)}</div></span>
       <button class="del" onclick="delAgg('${esc(a.name)}')">убрать</button></div>`).join('');
@@ -585,8 +616,8 @@ function rKeys(){
     </div>
     <div class="card"><h2>Свои агрегаторы (OpenAI-совместимые)</h2>
       ${aggRows || '<div class="empty">DeepSeek, свой прокси, LM Studio — любой совместимый endpoint.</div>'}
-      <input type="text" id="agName" placeholder="имя (латиницей), напр. deepseek">
-      <input type="url" id="agUrl" placeholder="https://api.deepseek.com/v1">
+      <input type="text" id="agName" placeholder="имя (латиницей), напр. myapi">
+      <input type="url" id="agUrl" placeholder="https://api.example.com/v1">
       <input type="password" id="agKey" placeholder="ключ">
       <button class="act" onclick="addAgg()">Добавить агрегатор</button>
     </div>`;
@@ -606,7 +637,7 @@ async function delAgg(n){ await save('agg',{del:n}); toast('Убран'); refres
 function modelRow(m){
   const price = (m.in||m.out) ? `$${(+m.in).toFixed(2)}/$${(+m.out).toFixed(2)} за 1M` : 'бесплатно';
   const ctx = m.context ? (m.context/1000)+'k' : '—';
-  return `<div class="mrow ${compare.has(m.slug)?'cmp':''}">
+  return `<div class="mrow">
     <span style="flex:1">${esc(m.name)} <span class="badge">${esc(m.badges)}</span>
       <div class="price">${ctx} · ${price}</div></span>
     <button class="ghost" onclick="pick('${esc(m.slug)}')">${m.cur?'✅ выбрана':(compare.has(m.slug)?'− сравнение':'сравнить')}</button>
@@ -654,7 +685,7 @@ function rUsers(){
     ${u.user_id!==S.uid&&u.active?`<button class="del" onclick="revoke(${u.user_id})">отозвать</button>`:''}
   </div>`).join('');
   const inv = S.invites.length
-    ? S.invites.map(c=>`<div class="inv">${c}</div>`).join('') + '<div class="hint">Один код — один человек: друг пишет боту /start КОД</div>'
+    ? S.invites.map(c=>`<div class="inv">${esc(c)}</div>`).join('') + '<div class="hint">Один код — один человек</div>'
     : '<div class="hint">Свободных кодов нет</div>';
   $('tab-users').innerHTML = `
     <div class="card"><h2>Белый список (${S.users.length})</h2>${rows}</div>
@@ -682,7 +713,7 @@ function endWizard(){ $('wizard').style.display='none'; refresh(); }
 function step(){
   const T = [
     ['Шаг 1 из 3','🔑 Добавьте свой API-ключ',
-      'Ключ — только ваш: никто другой его не тратит. Например, бесплатный Groq (console.groq.com) или OpenRouter.',
+      'Ключ — только ваш: никто другой его не тратит. Бесплатный Groq (console.groq.com) — самый быстрый путь.',
       `<select id="wProv" style="width:100%;padding:11px;border-radius:12px;background:var(--bg);color:var(--tx);border:1px solid var(--inb)">
         <option value="groq">Groq (бесплатный ключ)</option><option value="openrouter">OpenRouter</option>
         <option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="gemini">Gemini</option></select>

@@ -53,11 +53,8 @@ async def test_stranger_start_with_invite_code_passes(session):
     code = await repo.create_invite(session, OWNER)
     mw = WhitelistMiddleware(OWNER)
 
-    class Msg:
-        text = f"/start {code}"
-
     class Ev:
-        message = Msg()
+        text = f"/start {code}"
 
     data = {"event_from_user": FakeUser(STRANGER), "session": session}
     assert await mw(_handler, Ev(), data) == "ok"  # пропущено — хендлер проверит код

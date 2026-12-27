@@ -24,6 +24,11 @@ router = Router(name="keys")
 
 CONFIRM_TTL_S = 60
 
+# зарезервированные имена — нельзя для своих агрегаторов (audit finding 7)
+RESERVED_PROVIDER_NAMES = frozenset(
+    {"openai", "openrouter", "anthropic", "gemini", "groq", "ollama", "opencode", "compat"}
+)
+
 USAGE = (
     "Формат: /addkey <openai|openrouter|anthropic|gemini|groq> <ключ>\n"
     "Сообщение с ключом я удалю сразу, подтверждение — через минуту."
@@ -85,6 +90,10 @@ async def _rebuild(session: AsyncSession, uid: int, catalog: CatalogStore,
 @router.message(Command("addkey"))
 async def cmd_addkey(message: Message, command: CommandObject, session: AsyncSession,
                      catalog: CatalogStore, providers: dict, cfg: Settings, uid: int):
+    # audit finding 15: ключевые команды — только в приватных чатах
+    if message.chat.type != "private":
+        await message.answer("⚠️ Ключи добавляйте только в приватном чате с ботом — в группе сообщение не удаляется.")
+        return
     args = (command.args or "").split()
     # Сообщение удаляем в любом случае: даже при ошибке формата в нём может быть ключ.
     with contextlib.suppress(Exception):
@@ -138,6 +147,10 @@ async def cmd_delkey(message: Message, command: CommandObject, session: AsyncSes
 @router.message(Command("addagg"))
 async def cmd_addagg(message: Message, command: CommandObject, session: AsyncSession,
                      catalog: CatalogStore, providers: dict, cfg: Settings, uid: int):
+    # audit finding 15: ключевые команды — только в приватных чатах
+    if message.chat.type != "private":
+        await message.answer("⚠️ Агрегаторы добавляйте только в приватном чате с ботом.")
+        return
     args = (command.args or "").split(maxsplit=2)
     with contextlib.suppress(Exception):
         await message.delete()  # в сообщении ключ
@@ -147,6 +160,14 @@ async def cmd_addagg(message: Message, command: CommandObject, session: AsyncSes
         return
 
     name, base_url, key = args[0].lower().strip(), args[1].strip(), args[2].strip()
+    # SSRF fix (finding 7): запрет зарезервированных имён + приватных хостов
+    from ..utils.urlguard import is_private_target
+    if name in RESERVED_PROVIDER_NAMES:
+        await message.answer(f"«{name}» — зарезервированное имя провайдера, выберите другое.")
+        return
+    if is_private_target(base_url):
+        await message.answer("⚠️ base_url указывает на приватный/внутренний адрес — запрещено.")
+        return
     await sec.add_agg(session, uid, name, base_url, key)
     from ..providers.openai_compat import OpenAICompatProvider
     providers[name] = OpenAICompatProvider(name, key, base_url=base_url)

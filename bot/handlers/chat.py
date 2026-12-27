@@ -46,7 +46,7 @@ async def on_voice(message: Message, bot: Bot, session: AsyncSession, catalog: C
     status = await message.answer("🎙 Распознаю…")
     try:
         # цепочка: свой Groq (бесплатно) -> свой OpenAI -> локальный faster-whisper (0₽)
-        text = await stt.transcribe(buf.getvalue(), cfg, providers)
+        text = await stt.transcribe(buf.getvalue(), cfg, providers, uid=uid)
     except SttError as e:
         await status.edit_text(f"⚠️ {e}")
         return

@@ -4,7 +4,7 @@ import secrets as pysecrets
 import string
 from datetime import datetime, timezone
 
-from sqlalchemy import BigInteger, delete, func, select
+from sqlalchemy import BigInteger, delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .models import AggregatorRow, InviteRow, MessageRow, ProviderKeyRow, SettingRow, UsageRow, UserRow
@@ -76,12 +76,16 @@ async def open_invites(s: AsyncSession) -> list[InviteRow]:
 
 
 async def use_invite(s: AsyncSession, code: str, user_id: int) -> bool:
-    """Активирует инвайт: возвращает True, если код валиден и не использован."""
-    row = await s.get(InviteRow, code.strip().upper())
-    if row is None or row.used_by is not None:
+    """Активирует инвайт атомарно: UPDATE WHERE used_by IS NULL (finding 22 race)."""
+    code = code.strip().upper()
+    # атомарный UPDATE: только если код ещё не использован
+    res = await s.execute(
+        text("UPDATE invites SET used_by = :u WHERE code = :c AND used_by IS NULL"),
+        {"u": user_id, "c": code},
+    )
+    if res.rowcount == 0:
         return False
-    row.used_by = user_id
-    s.add(UserRow(user_id=user_id, invited_by=row.created_by))
+    s.add(UserRow(user_id=user_id, invited_by=None))
     await s.commit()
     return True
 
