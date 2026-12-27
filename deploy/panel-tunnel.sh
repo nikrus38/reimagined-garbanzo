@@ -6,7 +6,7 @@ set -u
 BOT_LOCAL="http://127.0.0.1:8080"
 
 get_token() {
-  curl -fsS "$BOT_LOCAL/internal/token" 2>/dev/null | sed 's/.*"token":"\([^"]*\)".*/\1/'
+  curl -fsS "$BOT_LOCAL/internal/token" 2>/dev/null | sed 's/.*"token": *"\([^"]*\)".*/\1/'
 }
 
 while true; do
