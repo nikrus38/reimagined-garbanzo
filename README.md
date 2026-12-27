@@ -15,7 +15,9 @@
 - 📚 Каталог моделей с **возможностями и ценами**: живые данные OpenRouter + нативные списки
   провайдеров + офлайн-пол `models.json`; фильтры `/models vision`, `/models free`, `/models local`
 - 👁 Фото в чат → vision-модель; `/ocr` → извлечение текста с фото
-- 🎙 Голосовые → текст (Whisper)
+- 🎙 **Голосовые → текст бесплатно**: пишите с телефона или Apple Watch — бот
+  распознает и передаст модели. Цепочка: Groq (бесплатный whisper-large, если ключ)
+  → OpenAI → **локальный faster-whisper на сервере (0₽, без ключей и лимитов)**
 - 🎨 `/image` — генерация картинок (gpt-image)
 - 🔌 Интеграции: **OpenAI, OpenRouter, Anthropic (Claude), Google Gemini, локальный Ollama,
   любой OpenAI-совместимый провайдер** (DeepSeek, Groq, Together — через `COMPAT_*`),
