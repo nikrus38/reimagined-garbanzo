@@ -1,39 +1,45 @@
-"""Статус интеграций: какие провайдеры подключены и как добавить остальные."""
+"""Статус интеграций: свои ключи, свои агрегаторы, env-ключи (владелец)."""
 from aiogram import Router
 from aiogram.filters import Command
 from aiogram.types import Message
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..catalog.store import CatalogStore
-from ..providers.base import LLMProvider
+from ..config import Settings
+from ..db import repo
+from ..services import secrets as sec
 
 router = Router(name="providers")
 
-# (имя в реестре, человекочитаемо, переменная .env)
-KNOWN: list[tuple[str, str, str]] = [
-    ("openai", "OpenAI (GPT, Whisper, картинки)", "OPENAI_API_KEY"),
-    ("openrouter", "OpenRouter — сотни моделей одним ключом", "OPENROUTER_API_KEY"),
-    ("anthropic", "Anthropic (Claude)", "ANTHROPIC_API_KEY"),
-    ("gemini", "Google Gemini", "GEMINI_API_KEY"),
-    ("ollama", "Ollama (локально, бесплатно)", "OLLAMA_BASE_URL"),
-    ("opencode", "opencode (агент для кодинга)", "OPENCODE_ENABLED=1"),
-]
+TITLE = {
+    "openai": "OpenAI (GPT, Whisper, картинки)",
+    "openrouter": "OpenRouter — сотни моделей одним ключом",
+    "anthropic": "Anthropic (Claude)",
+    "gemini": "Google Gemini",
+    "groq": "Groq (быстрые модели + бесплатный Whisper)",
+}
 
 
 @router.message(Command("providers"))
-async def cmd_providers(message: Message, catalog: CatalogStore, providers: dict[str, LLMProvider]):
-    lines = ["🔌 Интеграции:"]
-    compat = [n for n in providers if n not in {k[0] for k in KNOWN}]
-    for name, title, env in KNOWN:
-        if name in providers:
-            lines.append(f"✅ {title}")
+async def cmd_providers(message: Message, session: AsyncSession, cfg: Settings,
+                        providers: dict, uid: int):
+    keys = await sec.load_keys(session, uid)
+    aggs = await sec.load_aggs(session, uid)
+    lines = ["🔌 Ваши интеграции:"]
+    for name, title in TITLE.items():
+        if name in keys:
+            lines.append(f"✅ {title} — свой ключ ({sec.mask(keys[name])})")
+        elif name in providers and uid == cfg.owner_id:
+            lines.append(f"✅ {title} — из .env (только ваш, владелец)")
         else:
-            lines.append(f"⬜ {title} — добавьте {env} в .env и перезапустите")
-    for name in compat:
-        lines.append(f"✅ {name} (OpenAI-совместимый, COMPAT_BASE_URL)")
-    if not providers:
-        lines.append("\nНи один провайдер не настроен — бот не сможет отвечать.")
+            lines.append(f"⬜ {title}")
+    if providers.get("ollama") and uid == cfg.owner_id:
+        lines.append("✅ Ollama (локально) — из .env, только владелец")
+    for a in aggs:
+        lines.append(f"✅ {a['name']} — {a['base_url']} (свой агрегатор)")
+    if not keys and not aggs and not (uid == cfg.owner_id and providers):
+        lines.append("\nНичего не подключено — добавьте ключ: /panel → 🔑 Ключи → ➕")
     else:
-        lines.append(f"\nВсего моделей в каталоге: {len(catalog)} (обновить: /refresh)")
-    for w in catalog.warnings:
-        lines.append(f"⚠️ {w}")
+        catalog_hint = "\nКаталог моделей построен из ваших ключей. Выбор: /model"
+        lines.append(catalog_hint)
     await message.answer("\n".join(lines))

@@ -193,8 +193,8 @@ async def _compact(
     if not result.text.strip():
         return rows, old_summary
     summary = result.text.strip()
-    await repo.set_setting(session, "history_summary", summary)
-    await repo.add_usage(session, model.slug, result.input_tokens, result.output_tokens,
+    await repo.set_setting(session, uid, "history_summary", summary)
+    await repo.add_usage(session, uid, model.slug, result.input_tokens, result.output_tokens,
                          cost_usd(model, result.input_tokens, result.output_tokens))
     await repo.keep_last_messages(session, chat_id, COMPACT_KEEP)
     log.info("компакция диалога %s: %d -> %d сообщений", chat_id, len(rows), COMPACT_KEEP)
@@ -205,6 +205,7 @@ async def answer(
     message: Message,
     *,
     text: str,
+    uid: int,
     image_b64: str | None = None,
     mime: str = "image/jpeg",
     context_extra: str | None = None,
@@ -221,7 +222,7 @@ async def answer(
     save_label — что записать в историю вместо служебного text
     (например, «🔍 извлечение текста с фото» вместо самого промпта).
     """
-    s = await repo.load_settings(session)
+    s = await repo.load_settings(session, uid)
     chat_id = message.chat.id
 
     # --- выбор модели ---
@@ -251,7 +252,7 @@ async def answer(
 
     # --- бюджет ---
     if s["budget_usd"] > 0:
-        spent = await repo.month_cost(session)
+        spent = await repo.month_cost(session, uid)
         if spent >= s["budget_usd"]:
             await message.answer(
                 f"💸 Месячный бюджет исчерпан: потрачено ${spent:.2f} из ${s['budget_usd']:.2f}. "
@@ -348,7 +349,7 @@ async def answer(
                                 f"🔍 Ищу: {query[:60]}…", reply_markup=_stop_kb()
                             )
                         try:
-                            results = await web_search(cfg, query, 5)
+                            results = await web_search(cfg, query, 5, owner=uid == cfg.owner_id)
                         except Exception as e:  # noqa: BLE001
                             log.warning("web_search упал: %s", e.__class__.__name__)
                             results = []
@@ -414,10 +415,10 @@ async def answer(
 
     # --- расходы и история (context_extra не сохраняем) ---
     cost = cost_usd(model, in_tok, out_tok)
-    await repo.add_usage(session, model.slug, in_tok, out_tok, cost)
+    await repo.add_usage(session, uid, model.slug, in_tok, out_tok, cost)
     if save_user:
-        await repo.add_message(session, chat_id, "user", save_label or (text + (" [фото]" if image_b64 else "")))
-    await repo.add_message(session, chat_id, "assistant", buf)
+        await repo.add_message(session, uid, chat_id, "user", save_label or (text + (" [фото]" if image_b64 else "")))
+    await repo.add_message(session, uid, chat_id, "assistant", buf)
 
     # --- финальный ответ (MarkdownV2 с fallback на plain) ---
     full = buf + ("\n\n" + _footer(model, in_tok, out_tok, cost) if in_tok or out_tok else "")

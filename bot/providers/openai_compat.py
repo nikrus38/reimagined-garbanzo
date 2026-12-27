@@ -68,8 +68,10 @@ def to_openai_tools(tools: list[dict] | None) -> list[dict] | None:
 
 
 class OpenAICompatProvider(LLMProvider):
-    def __init__(self, name: str, api_key: str, base_url: str | None = None):
+    def __init__(self, name: str, api_key: str, base_url: str | None = None,
+                 stt_model: str = "whisper-1"):
         self.name = name
+        self.stt_model = stt_model  # Groq хочет whisper-large-v3-turbo
         self.client = AsyncOpenAI(api_key=api_key or "none", base_url=base_url)
 
     def _kwargs(self, req: ChatRequest) -> dict:
@@ -151,15 +153,15 @@ class OpenAICompatProvider(LLMProvider):
     # --- фичи, которые есть только у настоящего OpenAI ---
 
     async def transcribe(self, audio_bytes: bytes, mime: str = "audio/ogg") -> str:
-        """Голосовое сообщение -> текст (Whisper)."""
+        """Голосовое сообщение -> текст (у Groq — whisper-large, у OpenAI — whisper-1)."""
         try:
             resp = await self.client.audio.transcriptions.create(
-                model="whisper-1",
+                model=self.stt_model,
                 file=("voice.ogg", audio_bytes, mime),
             )
             return resp.text
         except Exception as e:  # noqa: BLE001
-            raise ProviderError(f"Whisper: {e}") from e
+            raise ProviderError(f"{self.name}: {e}") from e
 
     async def generate_image(self, prompt: str) -> bytes:
         """Текст -> картинка (PNG-байты)."""

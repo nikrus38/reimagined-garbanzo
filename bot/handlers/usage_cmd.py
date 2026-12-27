@@ -13,13 +13,13 @@ router = Router(name="usage")
 
 
 @router.message(Command("usage"))
-async def cmd_usage(message: Message, session: AsyncSession):
-    rows = await repo.usage_month(session)
+async def cmd_usage(message: Message, session: AsyncSession, uid: int):
+    rows = await repo.usage_month(session, uid)
     await message.answer(usage_month_text(rows))
 
 
 @router.message(Command("balance"))
 async def cmd_balance(message: Message, session: AsyncSession, catalog: CatalogStore,
-                      providers: dict, cfg: Settings):
+                      providers: dict, cfg: Settings, uid: int):
     """Баланс ключей + на сколько хватит текущей модели."""
-    await message.answer(await render_report(session, catalog, providers, cfg))
+    await message.answer(await render_report(session, catalog, providers, cfg, uid))

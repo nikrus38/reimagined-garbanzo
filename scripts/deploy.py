@@ -43,6 +43,8 @@ ENV_CONTENT = (
     f"BOT_TOKEN={BOT_TOKEN}\n"
     f"OWNER_ID={OWNER_ID}\n"
     "DB_PATH=data/bot.db\n"
+    "PANEL_PORT=8080\n"
+    "PANEL_BIND=0.0.0.0\n"
     "\n"
     "# Ключи провайдеров удобнее добавлять в чате: /panel -> Ключи -> +\n"
     "OPENAI_API_KEY=\nOPENROUTER_API_KEY=\nANTHROPIC_API_KEY=\nGEMINI_API_KEY=\n"

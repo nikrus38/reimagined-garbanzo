@@ -73,10 +73,10 @@ def usage_month_text(rows: list) -> str:
 
 
 async def render_report(
-    session: AsyncSession, catalog: CatalogStore, providers: dict, cfg: Settings
+    session: AsyncSession, catalog: CatalogStore, providers: dict, cfg: Settings, uid: int
 ) -> str:
     """Текст для /balance и раздела панели: балансы + запас хода текущей модели."""
-    s = await repo.load_settings(session)
+    s = await repo.load_settings(session, uid)
     lines = ["💰 Баланс и запас хода", ""]
 
     or_left: float | None = None
@@ -92,7 +92,7 @@ async def render_report(
             lines.append("OpenRouter: баланс недоступен (проверьте ключ: /keys)")
 
     # траты группируются по vendor-префиксу slug'а: у Gemini это "google"
-    spend = await repo.spend_by_vendor_month(session)
+    spend = await repo.spend_by_vendor_month(session, uid)
     vendor_spend = {"openai": spend.get("openai", 0), "anthropic": spend.get("anthropic", 0),
                     "gemini": spend.get("google", 0)}
     for vendor, title in (("openai", "OpenAI"), ("anthropic", "Anthropic"), ("gemini", "Google Gemini")):
@@ -113,7 +113,7 @@ async def render_report(
         lines.append(f"🧠 {model.name}: баланс не расходует ({why}).")
         return "\n".join(lines)
 
-    avg_in, avg_out, n = await repo.usage_avg(session, model.slug)
+    avg_in, avg_out, n = await repo.usage_avg(session, uid, model.slug)
     if not n:
         avg_in, avg_out = DEFAULT_AVG_IN, DEFAULT_AVG_OUT
         basis = "прикидка по типовому запросу, истории ещё нет"

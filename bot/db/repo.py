@@ -1,11 +1,13 @@
-"""Репозиторий: настройки, история, журнал расходов. Всё через ORM."""
+"""Репозиторий: белый список, per-user настройки/история/расходы/ключи/агрегаторы."""
 import json
+import secrets as pysecrets
+import string
 from datetime import datetime, timezone
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import BigInteger, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .models import MessageRow, SettingRow, UsageRow
+from .models import AggregatorRow, InviteRow, MessageRow, ProviderKeyRow, SettingRow, UsageRow, UserRow
 
 # Все настройки бота и их значения по умолчанию.
 DEFAULT_SETTINGS: dict = {
@@ -14,9 +16,10 @@ DEFAULT_SETTINGS: dict = {
     "voice": True,           # распознавать голосовые
     "image_gen": True,       # /image
     "streaming": True,       # потоковые ответы
-    "markdown": True,        # пробовать Markdown в ответах
-    "memory": True,          # помнить историю диалога
+    "markdown": True,       # MarkdownV2 в ответах
+    "memory": True,         # помнить историю диалога
     "auto_route": True,      # авто-подмена модели под задачу (фото -> vision-модель)
+    "web_auto": True,        # автопоиск: модель сама решает, когда звать web_search
     "budget_usd": 0.0,       # месячный лимит трат; 0 = без лимита
     "temperature": 0.7,
     "top_p": 1.0,            # 1.0 = не отправлять провайдеру
@@ -25,15 +28,70 @@ DEFAULT_SETTINGS: dict = {
     "history_limit": 20,     # сколько последних сообщений помнить
     "history_summary": "",    # резюме старой части диалога (компакция)
     "style_name": "",        # выбранный пресет промпта (для отображения)
-    "memory_facts": [],      # долговременные факты о пользователе (инжектятся в промпт)
-    "web_auto": True,        # автопоиск: модель сама решает, когда звать web_search
+    "memory_facts": [],      # долговременные факты о пользователе
+    "theme": "",             # тема TMA: "" = как в Telegram, "dark"/"light" = вручную
 }
 
+# --- белый список ---
 
-async def load_settings(s: AsyncSession) -> dict:
+async def is_whitelisted(s: AsyncSession, user_id: int) -> bool:
+    row = await s.get(UserRow, user_id)
+    return row is not None and row.active
+
+
+async def add_user(s: AsyncSession, user_id: int, invited_by: int | None = None) -> None:
+    s.add(UserRow(user_id=user_id, invited_by=invited_by))
+    await s.commit()
+
+
+async def deactivate_user(s: AsyncSession, user_id: int) -> None:
+    row = await s.get(UserRow, user_id)
+    if row:
+        row.active = False
+        await s.commit()
+
+
+async def list_users(s: AsyncSession) -> list[UserRow]:
+    res = await s.execute(select(UserRow).order_by(UserRow.created_at))
+    return list(res.scalars())
+
+
+# --- инвайты ---
+
+def _new_code() -> str:
+    alphabet = string.ascii_uppercase + string.digits
+    return "".join(pysecrets.choice(alphabet) for _ in range(6))
+
+
+async def create_invite(s: AsyncSession, created_by: int) -> str:
+    code = _new_code()
+    s.add(InviteRow(code=code, created_by=created_by))
+    await s.commit()
+    return code
+
+
+async def open_invites(s: AsyncSession) -> list[InviteRow]:
+    res = await s.execute(select(InviteRow).where(InviteRow.used_by.is_(None)))
+    return list(res.scalars())
+
+
+async def use_invite(s: AsyncSession, code: str, user_id: int) -> bool:
+    """Активирует инвайт: возвращает True, если код валиден и не использован."""
+    row = await s.get(InviteRow, code.strip().upper())
+    if row is None or row.used_by is not None:
+        return False
+    row.used_by = user_id
+    s.add(UserRow(user_id=user_id, invited_by=row.created_by))
+    await s.commit()
+    return True
+
+
+# --- настройки per-user ---
+
+async def load_settings(s: AsyncSession, user_id: int) -> dict:
     values = dict(DEFAULT_SETTINGS)
-    rows = await s.execute(select(SettingRow))
-    for row in rows.scalars():
+    res = await s.execute(select(SettingRow).where(SettingRow.user_id == user_id))
+    for row in res.scalars():
         if row.key in values:
             try:
                 values[row.key] = json.loads(row.value)
@@ -42,13 +100,13 @@ async def load_settings(s: AsyncSession) -> dict:
     return values
 
 
-async def set_setting(s: AsyncSession, key: str, value) -> None:
-    await s.merge(SettingRow(key=key, value=json.dumps(value, ensure_ascii=False)))
+async def set_setting(s: AsyncSession, user_id: int, key: str, value) -> None:
+    await s.merge(SettingRow(user_id=user_id, key=key, value=json.dumps(value, ensure_ascii=False)))
     await s.commit()
 
 
-async def get_setting(s: AsyncSession, key: str, default=None):
-    row = await s.get(SettingRow, key)
+async def get_setting(s: AsyncSession, user_id: int, key: str, default=None):
+    row = await s.get(SettingRow, (user_id, key))
     if row is None:
         return default
     try:
@@ -57,8 +115,8 @@ async def get_setting(s: AsyncSession, key: str, default=None):
         return default
 
 
-async def delete_setting(s: AsyncSession, key: str) -> None:
-    row = await s.get(SettingRow, key)
+async def delete_setting(s: AsyncSession, user_id: int, key: str) -> None:
+    row = await s.get(SettingRow, (user_id, key))
     if row:
         await s.delete(row)
         await s.commit()
@@ -66,8 +124,8 @@ async def delete_setting(s: AsyncSession, key: str) -> None:
 
 # --- история ---
 
-async def add_message(s: AsyncSession, chat_id: int, role: str, content: str) -> None:
-    s.add(MessageRow(chat_id=chat_id, role=role, content=content))
+async def add_message(s: AsyncSession, user_id: int, chat_id: int, role: str, content: str) -> None:
+    s.add(MessageRow(user_id=user_id, chat_id=chat_id, role=role, content=content))
     await s.commit()
 
 
@@ -89,6 +147,19 @@ async def pop_last_reply(s: AsyncSession, chat_id: int) -> MessageRow | None:
     """Удаляет последний ответ ассистента (для «Регенерировать»)."""
     res = await s.execute(
         select(MessageRow).where(MessageRow.chat_id == chat_id, MessageRow.role == "assistant")
+        .order_by(MessageRow.id.desc()).limit(1)
+    )
+    row = res.scalar_one_or_none()
+    if row:
+        await s.delete(row)
+        await s.commit()
+    return row
+
+
+async def pop_last_user(s: AsyncSession, chat_id: int) -> MessageRow | None:
+    """Удаляет последний user-ряд (для «Регенерировать»: текст вернётся текущим)."""
+    res = await s.execute(
+        select(MessageRow).where(MessageRow.chat_id == chat_id, MessageRow.role == "user")
         .order_by(MessageRow.id.desc()).limit(1)
     )
     row = res.scalar_one_or_none()
@@ -121,24 +192,12 @@ async def keep_last_messages(s: AsyncSession, chat_id: int, keep: int) -> None:
         await s.commit()
 
 
-async def pop_last_user(s: AsyncSession, chat_id: int) -> MessageRow | None:
-    """Удаляет последний user-ряд (для «Регенерировать»: текст вернётся текущим сообщением,
-    иначе он продублируется в запросе — раз из истории, раз как новое сообщение)."""
-    res = await s.execute(
-        select(MessageRow).where(MessageRow.chat_id == chat_id, MessageRow.role == "user")
-        .order_by(MessageRow.id.desc()).limit(1)
-    )
-    row = res.scalar_one_or_none()
-    if row:
-        await s.delete(row)
-        await s.commit()
-    return row
+# --- расходы per-user ---
 
-
-# --- расходы ---
-
-async def add_usage(s: AsyncSession, model: str, input_tokens: int, output_tokens: int, cost_usd: float) -> None:
-    s.add(UsageRow(model=model, input_tokens=input_tokens, output_tokens=output_tokens, cost_usd=cost_usd))
+async def add_usage(s: AsyncSession, user_id: int, model: str, input_tokens: int,
+                    output_tokens: int, cost_usd: float) -> None:
+    s.add(UsageRow(user_id=user_id, model=model, input_tokens=input_tokens,
+                   output_tokens=output_tokens, cost_usd=cost_usd))
     await s.commit()
 
 
@@ -147,14 +206,15 @@ def _month_start() -> datetime:
     return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
 
-async def month_cost(s: AsyncSession) -> float:
+async def month_cost(s: AsyncSession, user_id: int) -> float:
     res = await s.execute(
-        select(func.coalesce(func.sum(UsageRow.cost_usd), 0.0)).where(UsageRow.created_at >= _month_start())
+        select(func.coalesce(func.sum(UsageRow.cost_usd), 0.0))
+        .where(UsageRow.user_id == user_id, UsageRow.created_at >= _month_start())
     )
     return float(res.scalar_one())
 
 
-async def usage_month(s: AsyncSession) -> list[tuple[str, int, int, float]]:
+async def usage_month(s: AsyncSession, user_id: int) -> list[tuple[str, int, int, float]]:
     """Расходы за месяц, разбивка по моделям."""
     res = await s.execute(
         select(
@@ -162,16 +222,18 @@ async def usage_month(s: AsyncSession) -> list[tuple[str, int, int, float]]:
             func.coalesce(func.sum(UsageRow.input_tokens), 0),
             func.coalesce(func.sum(UsageRow.output_tokens), 0),
             func.coalesce(func.sum(UsageRow.cost_usd), 0.0),
-        ).where(UsageRow.created_at >= _month_start()).group_by(UsageRow.model)
+        ).where(UsageRow.user_id == user_id, UsageRow.created_at >= _month_start())
+        .group_by(UsageRow.model)
     )
     return [(r[0], int(r[1]), int(r[2]), float(r[3])) for r in res.all()]
 
 
-async def spend_by_vendor_month(s: AsyncSession) -> dict[str, float]:
-    """Расход за месяц по вендорам (префикс slug'а: openai/anthropic/google/...)."""
+async def spend_by_vendor_month(s: AsyncSession, user_id: int) -> dict[str, float]:
+    """Расход за месяц по вендорам (префикс slug'а)."""
     res = await s.execute(
         select(UsageRow.model, func.coalesce(func.sum(UsageRow.cost_usd), 0.0))
-        .where(UsageRow.created_at >= _month_start()).group_by(UsageRow.model)
+        .where(UsageRow.user_id == user_id, UsageRow.created_at >= _month_start())
+        .group_by(UsageRow.model)
     )
     out: dict[str, float] = {}
     for slug, cost in res.all():
@@ -180,11 +242,11 @@ async def spend_by_vendor_month(s: AsyncSession) -> dict[str, float]:
     return out
 
 
-async def usage_avg(s: AsyncSession, model: str, limit: int = 50) -> tuple[int, int, int]:
+async def usage_avg(s: AsyncSession, user_id: int, model: str, limit: int = 50) -> tuple[int, int, int]:
     """(средние входные, средние выходные, сколько запросов) — по последним `limit`."""
     res = await s.execute(
         select(UsageRow.input_tokens, UsageRow.output_tokens)
-        .where(UsageRow.model == model)
+        .where(UsageRow.user_id == user_id, UsageRow.model == model)
         .order_by(UsageRow.id.desc()).limit(limit)
     )
     data = res.all()
@@ -195,3 +257,42 @@ async def usage_avg(s: AsyncSession, model: str, limit: int = 50) -> tuple[int, 
         sum(r[1] for r in data) // len(data),
         len(data),
     )
+
+
+# --- ключи провайдеров per-user (шифртекст кладёт/читает services.secrets) ---
+
+async def store_key_row(s: AsyncSession, user_id: int, provider: str, token: str) -> None:
+    await s.merge(ProviderKeyRow(user_id=user_id, provider=provider, token=token))
+    await s.commit()
+
+
+async def delete_key_row(s: AsyncSession, user_id: int, provider: str) -> None:
+    row = await s.get(ProviderKeyRow, (user_id, provider))
+    if row:
+        await s.delete(row)
+        await s.commit()
+
+
+async def load_key_rows(s: AsyncSession, user_id: int) -> dict[str, str]:
+    """{provider: шифртекст} — расшифровкой займётся services.secrets."""
+    res = await s.execute(select(ProviderKeyRow).where(ProviderKeyRow.user_id == user_id))
+    return {r.provider: r.token for r in res.scalars()}
+
+
+# --- свои агрегаторы per-user ---
+
+async def add_aggregator(s: AsyncSession, user_id: int, name: str, base_url: str, token: str) -> None:
+    await s.merge(AggregatorRow(user_id=user_id, name=name, base_url=base_url, api_key=token))
+    await s.commit()
+
+
+async def delete_aggregator(s: AsyncSession, user_id: int, name: str) -> None:
+    row = await s.get(AggregatorRow, (user_id, name))
+    if row:
+        await s.delete(row)
+        await s.commit()
+
+
+async def list_aggregator_rows(s: AsyncSession, user_id: int) -> list[AggregatorRow]:
+    res = await s.execute(select(AggregatorRow).where(AggregatorRow.user_id == user_id))
+    return list(res.scalars())

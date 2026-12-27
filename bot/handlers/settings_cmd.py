@@ -1,9 +1,8 @@
-"""Панель управления: одно сообщение с кнопками — все настройки без текстовых команд.
+"""Панель управления в чате: одно сообщение с кнопками — все настройки per-user.
 
-Разделы (навигация колбэками pnl:*): главное (модель/ключи/функции/параметры/
-стили/факты/расходы), тумблеры, параметры (температура ±, top_p, токены,
-бюджет, промпт), стили-пресеты, факты-память, ключи (добавление через FSM
-с мгновенным удалением сообщения с ключом), баланс и запас хода.
+Дублирует TMA: здесь то же самое без мини-аппа.
+Разделы: главное, функции, параметры (temp/top_p/токены/бюджет/промпт/стиль),
+факты, ключи (+баланс), расходы, модель.
 """
 import contextlib
 
@@ -21,7 +20,7 @@ from ..db import repo
 from ..keyboards import SETTINGS_META, models_kb
 from ..services.secrets import CHAT_KEY_PROVIDERS, delete_key, load_keys, mask, store_key
 from ..utils.tasks import spawn
-from .keys_cmd import _delete_later, _env_map, _rebuild, keys_report
+from .keys_cmd import _delete_later, keys_report, _rebuild
 
 router = Router(name="panel")
 
@@ -34,7 +33,7 @@ class PanelStates(StatesGroup):
     wait_fact = State()
 
 
-# Пресеты системного промпта («стили», как у больших проектов — jadvebot/SirChatalot)
+# Пресеты системного промпта («стили»)
 STYLES: dict[str, str] = {
     "Ассистент": "Ты — дружелюбный и полезный ассистент. Отвечай ясно, по делу, без воды.",
     "Программист": "Ты — опытный программист. Давай рабочий код с краткими пояснениями, "
@@ -74,7 +73,6 @@ def _main_text(s: dict, catalog: CatalogStore, providers: dict, spent: float) ->
         mark = "" if route(model.slug, providers) else " ⚠️ нет ключа"
         model_line = f"{model.name} {model.badges()}{mark}"
     funcs = " · ".join(f"{_fmt_bool(s[k])} {label}" for k, label in SETTINGS_META)
-    sys_line = (s["system_prompt"][:60] + "…") if len(s["system_prompt"]) > 60 else s["system_prompt"]
     style = s.get("style_name") or ("свой" if s["system_prompt"] else "не задан")
     facts_n = len(s.get("memory_facts") or [])
     budget = "нет" if not s["budget_usd"] else f"${s['budget_usd']:.2f}"
@@ -104,24 +102,28 @@ def _main_kb() -> InlineKeyboardMarkup:
 
 @router.message(Command("settings"))
 @router.message(Command("panel"))
-async def cmd_panel(message: Message, session: AsyncSession, catalog: CatalogStore, providers: dict):
-    s = await repo.load_settings(session)
-    spent = await repo.month_cost(session)
+async def cmd_panel(message: Message, session: AsyncSession, catalog: CatalogStore,
+                    providers: dict, uid: int):
+    s = await repo.load_settings(session, uid)
+    spent = await repo.month_cost(session, uid)
     await message.answer(_main_text(s, catalog, providers, spent), reply_markup=_main_kb())
 
 
-async def _edit_main(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStore, providers: dict):
-    s = await repo.load_settings(session)
-    spent = await repo.month_cost(session)
+async def _edit_main(cb: CallbackQuery, session: AsyncSession, uid: int,
+                     catalog: CatalogStore, providers: dict):
+    s = await repo.load_settings(session, uid)
+    spent = await repo.month_cost(session, uid)
     if cb.message:
         with contextlib.suppress(Exception):
-            await cb.message.edit_text(_main_text(s, catalog, providers, spent), reply_markup=_main_kb())
+            await cb.message.edit_text(_main_text(s, catalog, providers, spent),
+                                       reply_markup=_main_kb())
 
 
 @router.callback_query(F.data == "pnl:main")
-async def cb_main(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStore, providers: dict):
+async def cb_main(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStore,
+                  providers: dict, uid: int):
     await cb.answer()
-    await _edit_main(cb, session, catalog, providers)
+    await _edit_main(cb, session, uid, catalog, providers)
 
 
 @router.callback_query(F.data == "pnl:close")
@@ -133,8 +135,9 @@ async def cb_close(cb: CallbackQuery):
 
 
 @router.callback_query(F.data == "pnl:model")
-async def cb_model(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStore, providers: dict):
-    s = await repo.load_settings(session)
+async def cb_model(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStore,
+                   providers: dict, uid: int):
+    s = await repo.load_settings(session, uid)
     models = usable_models(catalog.models, providers)
     if not models:
         await cb.answer("Нет моделей — сначала добавьте ключ 🔑", show_alert=True)
@@ -156,23 +159,24 @@ def _funcs_kb(s: dict) -> InlineKeyboardMarkup:
 
 
 @router.callback_query(F.data == "pnl:funcs")
-async def cb_funcs(cb: CallbackQuery, session: AsyncSession):
-    s = await repo.load_settings(session)
+async def cb_funcs(cb: CallbackQuery, session: AsyncSession, uid: int):
+    s = await repo.load_settings(session, uid)
     await cb.answer()
     if cb.message:
         with contextlib.suppress(Exception):
-            await cb.message.edit_text("⚙️ Функции — нажмите, чтобы переключить:", reply_markup=_funcs_kb(s))
+            await cb.message.edit_text("⚙️ Функции — нажмите, чтобы переключить:",
+                                      reply_markup=_funcs_kb(s))
 
 
 @router.callback_query(F.data.startswith("st:"))
-async def cb_toggle(cb: CallbackQuery, session: AsyncSession):
+async def cb_toggle(cb: CallbackQuery, session: AsyncSession, uid: int):
     key = cb.data.removeprefix("st:")
     if key not in dict(SETTINGS_META):
         await cb.answer("Неизвестная настройка", show_alert=True)
         return
-    s = await repo.load_settings(session)
+    s = await repo.load_settings(session, uid)
     s[key] = not s[key]
-    await repo.set_setting(session, key, s[key])
+    await repo.set_setting(session, uid, key, s[key])
     await cb.answer("Включено ✅" if s[key] else "Выключено ❌")
     if cb.message:
         with contextlib.suppress(Exception):
@@ -217,51 +221,50 @@ def _params_kb(s: dict) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-async def _edit_params(cb: CallbackQuery, session: AsyncSession):
-    s = await repo.load_settings(session)
+async def _edit_params(cb: CallbackQuery, session: AsyncSession, uid: int):
+    s = await repo.load_settings(session, uid)
     if cb.message:
         with contextlib.suppress(Exception):
             await cb.message.edit_text(_params_text(s), reply_markup=_params_kb(s))
 
 
 @router.callback_query(F.data == "pnl:params")
-async def cb_params(cb: CallbackQuery, session: AsyncSession):
+async def cb_params(cb: CallbackQuery, session: AsyncSession, uid: int):
     await cb.answer()
-    await _edit_params(cb, session)
+    await _edit_params(cb, session, uid)
 
 
 @router.callback_query(F.data.startswith("tmp:"))
-async def cb_temp(cb: CallbackQuery, session: AsyncSession):
-    s = await repo.load_settings(session)
+async def cb_temp(cb: CallbackQuery, session: AsyncSession, uid: int):
+    s = await repo.load_settings(session, uid)
     delta = TEMP_STEP if cb.data == "tmp:+" else -TEMP_STEP
     value = max(0.0, min(2.0, round(s["temperature"] + delta, 1)))
-    await repo.set_setting(session, "temperature", value)
+    await repo.set_setting(session, uid, "temperature", value)
     await cb.answer(f"Температура: {value}")
-    await _edit_params(cb, session)
+    await _edit_params(cb, session, uid)
 
 
 @router.callback_query(F.data.startswith("tp:"))
-async def cb_top_p(cb: CallbackQuery, session: AsyncSession):
+async def cb_top_p(cb: CallbackQuery, session: AsyncSession, uid: int):
     value = float(cb.data.removeprefix("tp:"))
-    await repo.set_setting(session, "top_p", value)
+    await repo.set_setting(session, uid, "top_p", value)
     await cb.answer(f"top_p: {value if value != 1.0 else 'не задан'}")
-    await _edit_params(cb, session)
+    await _edit_params(cb, session, uid)
 
 
 @router.callback_query(F.data.startswith("tok:"))
-async def cb_tokens(cb: CallbackQuery, session: AsyncSession):
+async def cb_tokens(cb: CallbackQuery, session: AsyncSession, uid: int):
     value = int(cb.data.removeprefix("tok:"))
-    await repo.set_setting(session, "max_tokens", value)
+    await repo.set_setting(session, uid, "max_tokens", value)
     await cb.answer(f"Токены: {value or 'авто'}")
-    await _edit_params(cb, session)
+    await _edit_params(cb, session, uid)
 
 
 @router.callback_query(F.data.startswith("bud:"))
-async def cb_budget(cb: CallbackQuery, session: AsyncSession):
+async def cb_budget(cb: CallbackQuery, session: AsyncSession, uid: int):
     raw = cb.data.removeprefix("bud:")
     if raw == "0":
-        # открыть вид выбора бюджета
-        s = await repo.load_settings(session)
+        s = await repo.load_settings(session, uid)
         cur = s["budget_usd"]
         await cb.answer()
         kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -279,11 +282,11 @@ async def cb_budget(cb: CallbackQuery, session: AsyncSession):
                 )
         return
     if raw == "off":
-        await repo.set_setting(session, "budget_usd", 0.0)
+        await repo.set_setting(session, uid, "budget_usd", 0.0)
         await cb.answer("Бюджет выключен")
         return
     value = float(raw)
-    await repo.set_setting(session, "budget_usd", value)
+    await repo.set_setting(session, uid, "budget_usd", value)
     await cb.answer(f"Бюджет: {_money(value)}")
 
 
@@ -303,65 +306,67 @@ async def cb_sys_set(cb: CallbackQuery, state: FSMContext):
 
 
 @router.callback_query(F.data == "sys:cancel")
-async def cb_sys_cancel(cb: CallbackQuery, state: FSMContext, session: AsyncSession):
+async def cb_sys_cancel(cb: CallbackQuery, state: FSMContext, session: AsyncSession, uid: int):
     await state.clear()
     await cb.answer("Отменено")
-    await _edit_params(cb, session)
+    await _edit_params(cb, session, uid)
 
 
 @router.callback_query(F.data == "sys:off")
-async def cb_sys_off(cb: CallbackQuery, session: AsyncSession):
-    await repo.set_setting(session, "system_prompt", "")
+async def cb_sys_off(cb: CallbackQuery, session: AsyncSession, uid: int):
+    await repo.set_setting(session, uid, "system_prompt", "")
+    await repo.set_setting(session, uid, "style_name", "")
     await cb.answer("Промпт убран")
-    await _edit_params(cb, session)
+    await _edit_params(cb, session, uid)
 
 
 @router.message(StateFilter(PanelStates.wait_system), F.text)
-async def on_system_text(message: Message, state: FSMContext, session: AsyncSession):
+async def on_system_text(message: Message, state: FSMContext, session: AsyncSession, uid: int):
     text = (message.text or "").strip()
     if text.startswith("/"):
         await state.clear()
         await message.answer("Отменено.")
         return
-    await repo.set_setting(session, "system_prompt", text)
-    await repo.set_setting(session, "style_name", "")
+    await repo.set_setting(session, uid, "system_prompt", text)
+    await repo.set_setting(session, uid, "style_name", "")
     await state.clear()
     await message.answer("📝 Системный промпт сохранён ✅\nНастройки: /panel")
 
 
 # --- стили (пресеты промпта) ---
 
-async def _edit_style(cb: CallbackQuery, session: AsyncSession):
-    s = await repo.load_settings(session)
+async def _edit_style(cb: CallbackQuery, session: AsyncSession, uid: int):
+    s = await repo.load_settings(session, uid)
     cur = s.get("style_name") or ("(свой промпт)" if s["system_prompt"] else "—")
     lines = ["🎭 Стиль — пресет системного промпта:", "", f"Текущий: {cur}", ""]
     for name, prompt in STYLES.items():
         lines.append(f"· {name}: {prompt[:70]}…")
-    rows = [[_b(f"{'✅ ' if name == cur.strip() and not cur.startswith('(') else ''}{name}", f"stl:{name}")]
+    rows = [[_b(f"{'✅ ' if name == cur else ''}{name}", f"stl:{name}")]
              for name in STYLES]
     rows.append([_b("📝 Свой", "sys:set")])
     rows.append([_b("◀️ Параметры", "pnl:params")])
     if cb.message:
         with contextlib.suppress(Exception):
-            await cb.message.edit_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+            await cb.message.edit_text("\n".join(lines),
+                                       reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
 
 
 @router.callback_query(F.data == "pnl:style")
-async def cb_style_view(cb: CallbackQuery, session: AsyncSession):
+async def cb_style_view(cb: CallbackQuery, session: AsyncSession, uid: int):
     await cb.answer()
-    await _edit_style(cb, session)
+    await _edit_style(cb, session, uid)
 
 
 @router.callback_query(F.data.startswith("stl:"))
-async def cb_style(cb: CallbackQuery, session: AsyncSession):
+async def cb_style(cb: CallbackQuery, session: AsyncSession, uid: int):
     name = cb.data.removeprefix("stl:")
     if name not in STYLES:
         await cb.answer("Неизвестный стиль", show_alert=True)
         return
-    await repo.set_setting(session, "system_prompt", STYLES[name])
-    await repo.set_setting(session, "style_name", name)
+    await repo.set_setting(session, uid, "system_prompt", STYLES[name])
+    await repo.set_setting(session, uid, "style_name", name)
     await cb.answer(f"Стиль: {name}")
-    await _edit_style(cb, session)
+    await _edit_style(cb, session, uid)
 
 
 # --- долговременная память (факты) ---
@@ -375,8 +380,8 @@ def _facts_kb(facts: list) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-async def _edit_facts(cb: CallbackQuery, session: AsyncSession):
-    s = await repo.load_settings(session)
+async def _edit_facts(cb: CallbackQuery, session: AsyncSession, uid: int):
+    s = await repo.load_settings(session, uid)
     facts = s.get("memory_facts") or []
     lines = ["🧠 Долговременная память — бот учитывает это в каждом ответе:", ""]
     if facts:
@@ -389,32 +394,32 @@ async def _edit_facts(cb: CallbackQuery, session: AsyncSession):
 
 
 @router.callback_query(F.data == "pnl:facts")
-async def cb_facts_view(cb: CallbackQuery, session: AsyncSession):
+async def cb_facts_view(cb: CallbackQuery, session: AsyncSession, uid: int):
     await cb.answer()
-    await _edit_facts(cb, session)
+    await _edit_facts(cb, session, uid)
 
 
 @router.callback_query(F.data.startswith("ft:del:"))
-async def cb_fact_del(cb: CallbackQuery, session: AsyncSession):
+async def cb_fact_del(cb: CallbackQuery, session: AsyncSession, uid: int):
     try:
         idx = int(cb.data.removeprefix("ft:del:"))
     except ValueError:
         await cb.answer("Плохой индекс", show_alert=True)
         return
-    s = await repo.load_settings(session)
+    s = await repo.load_settings(session, uid)
     facts = list(s.get("memory_facts") or [])
     if 0 <= idx < len(facts):
         facts.pop(idx)
-        await repo.set_setting(session, "memory_facts", facts)
+        await repo.set_setting(session, uid, "memory_facts", facts)
     await cb.answer("Убрано")
-    await _edit_facts(cb, session)
+    await _edit_facts(cb, session, uid)
 
 
 @router.callback_query(F.data == "ft:clear")
-async def cb_facts_clear(cb: CallbackQuery, session: AsyncSession):
-    await repo.set_setting(session, "memory_facts", [])
+async def cb_facts_clear(cb: CallbackQuery, session: AsyncSession, uid: int):
+    await repo.set_setting(session, uid, "memory_facts", [])
     await cb.answer("Память очищена")
-    await _edit_facts(cb, session)
+    await _edit_facts(cb, session, uid)
 
 
 @router.callback_query(F.data == "ft:add")
@@ -431,37 +436,37 @@ async def cb_fact_add(cb: CallbackQuery, state: FSMContext):
 
 
 @router.callback_query(F.data == "ft:cancel")
-async def cb_fact_cancel(cb: CallbackQuery, state: FSMContext, session: AsyncSession):
+async def cb_fact_cancel(cb: CallbackQuery, state: FSMContext, session: AsyncSession, uid: int):
     await state.clear()
     await cb.answer("Отменено")
-    await _edit_facts(cb, session)
+    await _edit_facts(cb, session, uid)
 
 
 @router.message(StateFilter(PanelStates.wait_fact), F.text)
-async def on_fact_text(message: Message, state: FSMContext, session: AsyncSession):
+async def on_fact_text(message: Message, state: FSMContext, session: AsyncSession, uid: int):
     text = (message.text or "").strip()
     if text.startswith("/"):
         await state.clear()
         await message.answer("Отменено.")
         return
-    s = await repo.load_settings(session)
+    s = await repo.load_settings(session, uid)
     facts = list(s.get("memory_facts") or [])
     facts.append(text[:500])
-    await repo.set_setting(session, "memory_facts", facts)
+    await repo.set_setting(session, uid, "memory_facts", facts)
     await state.clear()
     await message.answer(f"🧠 Запомнил: «{text[:100]}»\nСписок и удаление: /panel → 🧠 Факты")
 
 
 @router.message(Command("remember"))
-async def cmd_remember(message: Message, command: CommandObject, session: AsyncSession):
+async def cmd_remember(message: Message, command: CommandObject, session: AsyncSession, uid: int):
     fact = (command.args or "").strip()
     if not fact:
         await message.answer("Использование: /remember <факт>\nНапример: /remember живу в Хельсинки")
         return
-    s = await repo.load_settings(session)
+    s = await repo.load_settings(session, uid)
     facts = list(s.get("memory_facts") or [])
     facts.append(fact[:500])
-    await repo.set_setting(session, "memory_facts", facts)
+    await repo.set_setting(session, uid, "memory_facts", facts)
     await message.answer(f"🧠 Запомнил: «{fact[:100]}»")
 
 
@@ -471,7 +476,7 @@ def _keys_kb(chat_keys: dict) -> InlineKeyboardMarkup:
     rows = []
     add = []
     for name, title in (("openai", "OpenAI"), ("openrouter", "OpenRouter"),
-                        ("anthropic", "Anthropic"), ("gemini", "Gemini")):
+                        ("anthropic", "Anthropic"), ("gemini", "Gemini"), ("groq", "Groq")):
         add.append(_b(("🔁 " if name in chat_keys else "➕ ") + title, f"ky:add:{name}"))
         if len(add) == 2:
             rows.append(add)
@@ -485,17 +490,19 @@ def _keys_kb(chat_keys: dict) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-async def _edit_keys(cb: CallbackQuery, session: AsyncSession, providers: dict, cfg: Settings):
-    text, chat_keys = await keys_report(session, providers, cfg)
+async def _edit_keys(cb: CallbackQuery, session: AsyncSession, uid: int,
+                     providers: dict, cfg: Settings):
+    text, chat_keys = await keys_report(session, uid, cfg, providers)
     if cb.message:
         with contextlib.suppress(Exception):
             await cb.message.edit_text(text, reply_markup=_keys_kb(chat_keys))
 
 
 @router.callback_query(F.data == "pnl:keys")
-async def cb_keys(cb: CallbackQuery, session: AsyncSession, providers: dict, cfg: Settings):
+async def cb_keys(cb: CallbackQuery, session: AsyncSession, providers: dict, cfg: Settings,
+                  uid: int):
     await cb.answer()
-    await _edit_keys(cb, session, providers, cfg)
+    await _edit_keys(cb, session, uid, providers, cfg)
 
 
 @router.callback_query(F.data.startswith("ky:add:"))
@@ -518,15 +525,15 @@ async def cb_add_key(cb: CallbackQuery, state: FSMContext):
 
 @router.callback_query(F.data == "ky:cancel")
 async def cb_key_cancel(cb: CallbackQuery, state: FSMContext, session: AsyncSession,
-                        providers: dict, cfg: Settings):
+                        providers: dict, cfg: Settings, uid: int):
     await state.clear()
     await cb.answer("Отменено")
-    await _edit_keys(cb, session, providers, cfg)
+    await _edit_keys(cb, session, uid, providers, cfg)
 
 
 @router.message(StateFilter(PanelStates.wait_key), F.text)
 async def on_key_text(message: Message, state: FSMContext, session: AsyncSession,
-                      catalog: CatalogStore, providers: dict, cfg: Settings):
+                      catalog: CatalogStore, providers: dict, cfg: Settings, uid: int):
     # удаляем сообщение всегда — в нём может быть ключ
     with contextlib.suppress(Exception):
         await message.delete()
@@ -541,15 +548,14 @@ async def on_key_text(message: Message, state: FSMContext, session: AsyncSession
     if len(text) < 8:
         await message.answer("Похоже, это не ключ (слишком короткий). Отправьте ключ ещё раз или «Отмена».")
         return  # остаёмся в режиме ввода
-    await store_key(session, name, text)
-    await _rebuild(session, catalog, providers, cfg)
+    await store_key(session, uid, name, text)
+    await _rebuild(session, uid, catalog, cfg, providers)
     await state.clear()
     ok = await message.answer(f"🔐 Ключ {name} сохранён ({mask(text)}). Хранится зашифрованным. ✅")
     spawn(_delete_later(ok, 60))
 
 
-# нетекст (фото/голос/файл) во время ввода ключа/промпта/факта —
-# отменяем состояние, иначе следующий длинный текст молча съелся бы как «ключ»
+# нетекст во время ввода ключа/промпта/факта — отменяем состояние
 @router.message(StateFilter(PanelStates.wait_key))
 @router.message(StateFilter(PanelStates.wait_system))
 @router.message(StateFilter(PanelStates.wait_fact))
@@ -559,8 +565,8 @@ async def on_state_non_text(message: Message, state: FSMContext):
 
 
 @router.callback_query(F.data == "ky:delview")
-async def cb_keys_del_view(cb: CallbackQuery, session: AsyncSession, providers: dict, cfg: Settings):
-    chat_keys = await load_keys(session)
+async def cb_keys_del_view(cb: CallbackQuery, session: AsyncSession, uid: int):
+    chat_keys = await load_keys(session, uid)
     if not chat_keys:
         await cb.answer("Добавленных через чат ключей нет", show_alert=True)
         return
@@ -575,23 +581,24 @@ async def cb_keys_del_view(cb: CallbackQuery, session: AsyncSession, providers: 
 
 @router.callback_query(F.data.startswith("ky:del:"))
 async def cb_del_key(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStore,
-                     providers: dict, cfg: Settings):
+                     providers: dict, cfg: Settings, uid: int):
     name = cb.data.removeprefix("ky:del:")
     if name not in CHAT_KEY_PROVIDERS:
         await cb.answer("Неизвестный провайдер", show_alert=True)
         return
     await cb.answer(f"Ключ {name} удалён")  # ack сразу: rebuild ходит в сеть и долог
-    await delete_key(session, name)
-    await _rebuild(session, catalog, providers, cfg)
-    await _edit_keys(cb, session, providers, cfg)
+    await delete_key(session, uid, name)
+    providers.pop(name, None)
+    await _rebuild(session, uid, catalog, cfg, providers)
+    await _edit_keys(cb, session, uid, providers, cfg)
 
 
 @router.callback_query(F.data == "pnl:balance")
 async def cb_balance_view(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStore,
-                          providers: dict, cfg: Settings):
+                          providers: dict, cfg: Settings, uid: int):
     from ..services.balance import render_report
     await cb.answer("Считаю…")
-    text = await render_report(session, catalog, providers, cfg)
+    text = await render_report(session, catalog, providers, cfg, uid)
     if cb.message:
         with contextlib.suppress(Exception):
             await cb.message.edit_text(text, reply_markup=_back_kb("pnl:keys"))
@@ -600,27 +607,28 @@ async def cb_balance_view(cb: CallbackQuery, session: AsyncSession, catalog: Cat
 # --- память и расходы ---
 
 @router.callback_query(F.data == "pnl:clear")
-async def cb_clear(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStore, providers: dict):
+async def cb_clear(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStore,
+                   providers: dict, uid: int):
     if cb.message:
         await repo.clear_history(session, cb.message.chat.id)
     await cb.answer("🧹 Память диалога очищена")
-    await _edit_main(cb, session, catalog, providers)
+    await _edit_main(cb, session, uid, catalog, providers)
 
 
 @router.callback_query(F.data == "pnl:usage")
-async def cb_usage(cb: CallbackQuery, session: AsyncSession):
+async def cb_usage(cb: CallbackQuery, session: AsyncSession, uid: int):
     from ..services.balance import usage_month_text
-    rows = await repo.usage_month(session)
+    rows = await repo.usage_month(session, uid)
     await cb.answer()
     if cb.message:
         with contextlib.suppress(Exception):
             await cb.message.edit_text(usage_month_text(rows), reply_markup=_back_kb())
 
 
-# --- старые текстовые команды-параметры остаются как шорткаты ---
+# --- текстовые шорткаты ---
 
 @router.message(Command("temp"))
-async def cmd_temp(message: Message, command: CommandObject, session: AsyncSession):
+async def cmd_temp(message: Message, command: CommandObject, session: AsyncSession, uid: int):
     args = (command.args or "").strip()
     if not args:
         await message.answer("Температура меняется кнопками: /panel → 🎛 Параметры")
@@ -632,12 +640,12 @@ async def cmd_temp(message: Message, command: CommandObject, session: AsyncSessi
     except ValueError:
         await message.answer("Нужно число от 0 до 2. Проще кнопками: /panel → 🎛 Параметры")
         return
-    await repo.set_setting(session, "temperature", value)
+    await repo.set_setting(session, uid, "temperature", value)
     await message.answer(f"Температура: {value} ✅")
 
 
 @router.message(Command("tokens"))
-async def cmd_tokens(message: Message, command: CommandObject, session: AsyncSession):
+async def cmd_tokens(message: Message, command: CommandObject, session: AsyncSession, uid: int):
     args = (command.args or "").strip()
     if not args:
         await message.answer("Лимит токенов меняется кнопками: /panel → 🎛 Параметры")
@@ -649,12 +657,12 @@ async def cmd_tokens(message: Message, command: CommandObject, session: AsyncSes
     except ValueError:
         await message.answer("Нужно целое число. Проще кнопками: /panel → 🎛 Параметры")
         return
-    await repo.set_setting(session, "max_tokens", value)
+    await repo.set_setting(session, uid, "max_tokens", value)
     await message.answer(f"Максимум токенов: {value or 'по умолчанию'} ✅")
 
 
 @router.message(Command("budget"))
-async def cmd_budget(message: Message, command: CommandObject, session: AsyncSession):
+async def cmd_budget(message: Message, command: CommandObject, session: AsyncSession, uid: int):
     args = (command.args or "").strip()
     if not args:
         await message.answer("Бюджет меняется кнопками: /panel → 🎛 Параметры → 💵 Бюджет")
@@ -666,19 +674,22 @@ async def cmd_budget(message: Message, command: CommandObject, session: AsyncSes
     except ValueError:
         await message.answer("Нужно число, например 5. Проще кнопками: /panel → 💵 Бюджет")
         return
-    await repo.set_setting(session, "budget_usd", value)
+    await repo.set_setting(session, uid, "budget_usd", value)
     await message.answer(f"Месячный лимит: {_money(value)} ✅")
 
 
 @router.message(Command("system"))
-async def cmd_system(message: Message, command, state: FSMContext, session: AsyncSession):
+async def cmd_system(message: Message, command: CommandObject, state: FSMContext,
+                     session: AsyncSession, uid: int):
     args = (command.args or "").strip()
     if args.lower() in ("off", "нет", "убрать", "сброс"):
-        await repo.set_setting(session, "system_prompt", "")
+        await repo.set_setting(session, uid, "system_prompt", "")
+        await repo.set_setting(session, uid, "style_name", "")
         await message.answer("Системный промпт убран.")
         return
     if args:
-        await repo.set_setting(session, "system_prompt", args)
+        await repo.set_setting(session, uid, "system_prompt", args)
+        await repo.set_setting(session, uid, "style_name", "")
         await message.answer("Системный промпт сохранён ✅")
         return
     await state.set_state(PanelStates.wait_system)

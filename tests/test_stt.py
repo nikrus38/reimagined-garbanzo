@@ -1,4 +1,4 @@
-"""Шов: цепочка распознавания голоса (groq -> openai -> local) и её выбор."""
+"""Шов: цепочка распознавания голоса (свой groq -> свой openai -> env-groq -> local)."""
 import pytest
 
 from bot.config import Settings
@@ -11,15 +11,19 @@ def _cfg(**kw) -> Settings:
     return Settings(**base)
 
 
-def test_engine_choice_groq_first():
-    assert stt.choose_engine(_cfg(groq_api_key="gsk-x"), {"openai": object()}) == "groq"
+def test_engine_choice_own_groq_first():
+    assert stt.choose_engine(_cfg(), {"groq": object()}) == "groq"
 
 
 def test_engine_choice_openai_when_no_groq():
     assert stt.choose_engine(_cfg(), {"openai": object()}) == "openai"
 
 
-def test_engine_choice_local_when_no_keys():
+def test_engine_choice_env_groq():
+    assert stt.choose_engine(_cfg(groq_api_key="gsk-x"), {}) == "groq_env"
+
+
+def test_engine_choice_local_when_nothing():
     assert stt.choose_engine(_cfg(), {"openrouter": object()}) == "local"
 
 
@@ -41,7 +45,7 @@ async def test_transcribe_falls_back_to_local(monkeypatch, tmp_path):
     monkeypatch.setattr(stt, "_local_transcribe", fake_local)
     text = await stt.transcribe(b"ogg", cfg, {"openai": _OpenAIStub()})
     assert text == "привет из локального"
-    assert calls == ["openai", "local"]  # openai упал -> фолбэк на локальный
+    assert calls == ["openai", "local"]
 
 
 async def test_transcribe_local_directly_without_keys(monkeypatch, tmp_path):
@@ -54,7 +58,22 @@ async def test_transcribe_local_directly_without_keys(monkeypatch, tmp_path):
 
     monkeypatch.setattr(stt, "_local_transcribe", fake_local)
     assert await stt.transcribe(b"ogg", cfg, {"openrouter": object()}) == "текст без ключей"
-    assert calls == ["local"]  # ни groq, ни openai не дергались
+    assert calls == ["local"]
+
+
+async def test_transcribe_groq_provider_used(monkeypatch, tmp_path):
+    cfg = _cfg(db_path=str(tmp_path / "db.sqlite"))
+    calls = []
+
+    class _GroqStub:
+        name = "groq"
+
+        async def transcribe(self, audio, mime):
+            calls.append("groq")
+            return "текст от groq"
+
+    assert await stt.transcribe(b"ogg", cfg, {"groq": _GroqStub()}) == "текст от groq"
+    assert calls == ["groq"]  # дальше и не ходили
 
 
 async def test_transcribe_raises_when_everything_fails(monkeypatch, tmp_path):

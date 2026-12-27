@@ -1,4 +1,4 @@
-"""Основной чат: текст, фото, голосовые, кнопка «Регенерировать».
+"""Основной чат: текст, фото, голосовые, кнопки «Регенерировать»/«Продолжить»/«Стоп».
 
 Этот роутер подключается ПОСЛЕДНИМ: он ловит всё, что не перехватили
 команды и FSM-состояния.
@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..catalog.store import CatalogStore
 from ..config import Settings
 from ..db import repo
-from ..providers.base import LLMProvider
 from ..services import chat_service, stt
 from ..services.stt import SttError
 
@@ -20,32 +19,33 @@ router = Router(name="chat")
 
 
 @router.message(F.photo)
-async def on_photo(message: Message, bot: Bot, session: AsyncSession, catalog: CatalogStore, providers: dict, cfg: Settings):
+async def on_photo(message: Message, bot: Bot, session: AsyncSession, catalog: CatalogStore,
+                   providers: dict, cfg: Settings, uid: int):
     buf = await bot.download(message.photo[-1])
     b64 = base64.b64encode(buf.getvalue()).decode()
     caption = message.caption or ""
     await chat_service.answer(
         message,
+        uid=uid,
         text=caption or "Опиши, что на изображении.",
         # в историю — слова пользователя (или нейтральная метка), не служебный промпт
         save_label=caption or "📷 [фото без подписи]",
         image_b64=b64, mime="image/jpeg",
-        cfg=cfg,
-        catalog=catalog, providers=providers, session=session,
+        cfg=cfg, catalog=catalog, providers=providers, session=session,
     )
 
 
 @router.message(F.voice)
 async def on_voice(message: Message, bot: Bot, session: AsyncSession, catalog: CatalogStore,
-                   providers: dict, cfg: Settings):
-    s = await repo.load_settings(session)
+                   providers: dict, cfg: Settings, uid: int):
+    s = await repo.load_settings(session, uid)
     if not s["voice"]:
-        await message.answer("🎙 Распознавание голоса выключено. Включить: /settings")
+        await message.answer("🎙 Распознавание голоса выключено. Включить: /panel → ⚙️ Функции")
         return
     buf = await bot.download(message.voice)
     status = await message.answer("🎙 Распознаю…")
     try:
-        # цепочка: Groq (бесплатно) -> OpenAI -> локальный faster-whisper (0₽)
+        # цепочка: свой Groq (бесплатно) -> свой OpenAI -> локальный faster-whisper (0₽)
         text = await stt.transcribe(buf.getvalue(), cfg, providers)
     except SttError as e:
         await status.edit_text(f"⚠️ {e}")
@@ -55,9 +55,8 @@ async def on_voice(message: Message, bot: Bot, session: AsyncSession, catalog: C
         return
     await status.delete()
     await chat_service.answer(
-        message, text=text,
-        cfg=cfg,
-        catalog=catalog, providers=providers, session=session,
+        message, uid=uid, text=text,
+        cfg=cfg, catalog=catalog, providers=providers, session=session,
         extra_note=f"🎙 «{text[:60]}{'…' if len(text) > 60 else ''}»",
     )
 
@@ -75,7 +74,8 @@ async def cb_stopgen(cb: CallbackQuery):
 
 
 @router.callback_query(F.data == "rg")
-async def on_regenerate(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStore, providers: dict, cfg: Settings):
+async def on_regenerate(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStore,
+                        providers: dict, cfg: Settings, uid: int):
     await cb.answer()
     if not cb.message:
         return
@@ -89,30 +89,29 @@ async def on_regenerate(cb: CallbackQuery, session: AsyncSession, catalog: Catal
         return
     # Фото в регенерации не восстанавливаем: история хранит только текст.
     await chat_service.answer(
-        cb.message, text=user_row.content.removesuffix(" [фото]"),
-        cfg=cfg,
-        catalog=catalog, providers=providers, session=session,
+        cb.message, uid=uid, text=user_row.content.removesuffix(" [фото]"),
+        cfg=cfg, catalog=catalog, providers=providers, session=session,
     )
 
 
 @router.callback_query(F.data == "cont")
-async def on_continue(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStore, providers: dict, cfg: Settings):
+async def on_continue(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStore,
+                      providers: dict, cfg: Settings, uid: int):
     """▶️ Продолжить: модель видит историю и дописывает ответ."""
     await cb.answer()
     if not cb.message:
         return
     await chat_service.answer(
-        cb.message, text="Продолжи с того места, где остановился.",
-        cfg=cfg,
-        catalog=catalog, providers=providers, session=session,
+        cb.message, uid=uid, text="Продолжи с того места, где остановился.",
+        cfg=cfg, catalog=catalog, providers=providers, session=session,
         save_label="▶️ продолжение ответа",
     )
 
 
 @router.message(F.text)
-async def on_text(message: Message, session: AsyncSession, catalog: CatalogStore, providers: dict, cfg: Settings):
+async def on_text(message: Message, session: AsyncSession, catalog: CatalogStore,
+                  providers: dict, cfg: Settings, uid: int):
     await chat_service.answer(
-        message, text=message.text or "",
-        cfg=cfg,
-        catalog=catalog, providers=providers, session=session,
+        message, uid=uid, text=message.text or "",
+        cfg=cfg, catalog=catalog, providers=providers, session=session,
     )

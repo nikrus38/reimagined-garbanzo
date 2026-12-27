@@ -1,9 +1,8 @@
-"""Распознавание голосовых сообщений: Groq (free) -> OpenAI -> локальный faster-whisper.
+"""Распознавание голосовых: свой Groq -> свой OpenAI -> локальный faster-whisper.
 
-Приоритет — бесплатное: Groq-ключ бесплатен (whisper-large-v3-turbo);
-OpenAI Whisper — копейки за минуту; локальная модель — 0₽ и офлайн,
-работает прямо на VPS (модель кэшируется в data/whisper).
-Любой сбой в цепочке падает на следующий движок.
+Приоритет — бесплатное: у Groq щедрый free tier (whisper-large-v3-turbo);
+OpenAI — копейки; локальная модель — 0₽ и офлайн, последний рубеж.
+Каждый пользователь — на своих ключах (providers словарь per-user).
 """
 import asyncio
 import io
@@ -15,7 +14,6 @@ from ..config import Settings
 
 log = logging.getLogger(__name__)
 
-GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 GROQ_STT_MODEL = "whisper-large-v3-turbo"
 
 
@@ -25,10 +23,12 @@ class SttError(Exception):
 
 def choose_engine(cfg: Settings, providers: dict) -> str:
     """Какой движок пробуем первым. Чистая функция."""
-    if cfg.groq_api_key:
+    if "groq" in providers:
         return "groq"
     if "openai" in providers:
         return "openai"
+    if cfg.groq_api_key:
+        return "groq_env"
     return "local"
 
 
@@ -50,15 +50,6 @@ def _get_local_model(cfg: Settings):
     return _local_model
 
 
-async def _groq_transcribe(api_key: str, audio: bytes) -> str:
-    from openai import AsyncOpenAI
-    client = AsyncOpenAI(api_key=api_key, base_url=GROQ_BASE_URL)
-    resp = await client.audio.transcriptions.create(
-        model=GROQ_STT_MODEL, file=("voice.ogg", audio, "audio/ogg")
-    )
-    return resp.text or ""
-
-
 async def _local_transcribe(audio: bytes, cfg: Settings) -> str:
     def run():
         model = _get_local_model(cfg)
@@ -69,20 +60,29 @@ async def _local_transcribe(audio: bytes, cfg: Settings) -> str:
 
 
 async def transcribe(audio: bytes, cfg: Settings, providers: dict) -> str:
-    """Текст из голосового. Выбранный движок -> фолбэки вниз по цепочке."""
+    """Текст из голосового. Свой groq -> свой openai -> env-groq (владелец) -> локально."""
     engine = choose_engine(cfg, providers)
-    order = [engine] + [e for e in ("groq", "openai", "local") if e != engine]
+    order = [engine] + [e for e in ("groq", "openai", "groq_env", "local") if e != engine]
     errors: list[str] = []
     for name in order:
         try:
             if name == "groq":
-                if not cfg.groq_api_key:
+                if "groq" not in providers:
                     continue
-                return await _groq_transcribe(cfg.groq_api_key, audio)
+                return await providers["groq"].transcribe(audio, "audio/ogg")
             if name == "openai":
                 if "openai" not in providers:
                     continue
                 return await providers["openai"].transcribe(audio, "audio/ogg")
+            if name == "groq_env":
+                if not cfg.groq_api_key:
+                    continue
+                from openai import AsyncOpenAI
+                client = AsyncOpenAI(api_key=cfg.groq_api_key,
+                                     base_url="https://api.groq.com/openai/v1")
+                resp = await client.audio.transcriptions.create(
+                    model=GROQ_STT_MODEL, file=("voice.ogg", audio, "audio/ogg"))
+                return resp.text or ""
             if name == "local":
                 return await _local_transcribe(audio, cfg)
         except Exception as e:  # noqa: BLE001 - падаем на следующий движок

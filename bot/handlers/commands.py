@@ -1,13 +1,15 @@
-"""Базовые команды: /start, /help, /new, /refresh."""
-from aiogram import Router
-from aiogram.filters import Command, CommandStart
+"""Базовые команды: /start (в т.ч. инвайт), /help, /new, /history, /refresh."""
+import contextlib
+
+from aiogram import F, Router
+from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..catalog.loader import load_catalog
-from ..catalog.store import CatalogStore
+from ..catalog.router import first_usable
+from ..config import Settings
 from ..db import repo
-from ..providers.base import LLMProvider
+from ..services import usercontext
 
 router = Router(name="commands")
 
@@ -15,55 +17,63 @@ HELP = "\n".join([
     "🤖 Личный ИИ-бот — справка",
     "",
     "Просто пишите сообщением — бот отвечает текущей моделью.",
-    "Фото — прямо в чат (модель должна уметь 👁) или прочитать текст: /ocr.",
-    "Голосовые распознаются автоматически (нужен OpenAI ключ).",
+    "Фото — прямо в чат (модель должна уметь 👁) или /ocr — текст с фото.",
+    "Голосовые распознаются автоматически (свой Groq-ключ или локально, 0₽).",
+    "Файлы (PDF/TXT/MD/код) — кидайте в чат, разберу.",
     "",
-    "Главное — панель кнопками: /panel (всё настраивается без команд)",
-    "· 🧠 модель · 🔑 ключи · ⚙️ функции · 🎛 параметры · 🎭 стиль · 🧠 факты",
+    "Главное — панель: /panel или кнопка меню (мини-апп).",
+    "· 🧑 Профиль (промпт, стили, факты) · ⚙️ Функции · 🔑 Ключи",
+    "· 🧠 Модели (выбор и сравнение) · 💰 Баланс",
     "",
-    "Контекст:",
-    "пришли файл (PDF/TXT/MD/код) — разберу; /url <ссылка> — перескажу страницу;",
-    "/web <запрос> — поиск без ключей; автопоиск — модель сама решает, когда искать",
-    "(тумблер в Функциях); /remember <факт> — долговременная память",
-    "при переполнении памяти старая часть сворачивается в резюме — ничего не теряется",
+    "Модели: /model — выбрать · /models vision — каталог · /refresh — обновить",
     "",
-    "Модели:",
-    "/model — выбрать (или из панели) · /models vision — каталог",
-    "/refresh — обновить каталог",
-    "",
-    "Ключи (проще из панели, но можно командой):",
-    "/addkey openrouter <ключ> — добавить, сообщение удалю",
+    "Ключи (свои, шифруются):",
+    "/addkey <openai|openrouter|anthropic|gemini|groq> <ключ> — добавить",
     "/keys — маскированный список · /delkey <имя> — удалить",
+    "Свой агрегатор (OpenAI-совместимый):",
+    "/addagg <имя> <base_url> <ключ> · /listagg · /delagg <имя>",
     "",
-    "Прочее:",
-    "/history — показать историю · /new — очистить память",
-    "/image — картинка · ответы можно 🔄 регенерировать и ▶️ продолжать",
+    "Контекст: /history — история · /new — очистить память",
+    "/remember <факт> — долговременная память (переживает /new)",
+    "",
+    "Прочее: /image · /url <ссылка> · /web <запрос> (без ключей)",
     "/usage — расходы · /balance — баланс и «на сколько хватит»",
-    "/providers — интеграции",
+    "/providers — мои интеграции",
 ])
 
 
 @router.message(CommandStart())
-async def cmd_start(message: Message, session: AsyncSession, catalog: CatalogStore, providers: dict[str, LLMProvider]):
-    s = await repo.load_settings(session)
+async def cmd_start(message: Message, command: CommandObject, session: AsyncSession,
+                    cfg: Settings, uid: int):
+    """Вход: владелец и белый список — статус; чужие — только с инвайт-кодом."""
+    if uid != cfg.owner_id and not await repo.is_whitelisted(session, uid):
+        code = (command.args or "").strip()
+        if code and await repo.use_invite(session, code, uid):
+            await message.answer(
+                "🎉 Добро пожаловать! Вы в белом списке.\n\n"
+                "Первый шаг — добавить свой API-ключ: панель → 🔑 Ключи → ➕\n"
+                "(или командой: /addkey openrouter <ключ>). Настройте профиль — и бот ваш.",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="⚙️ Открыть панель", callback_data="pnl:main")],
+                ]),
+            )
+        else:
+            await message.answer("🔒 Доступ по приглашению. Попросите инвайт-код у владельца бота.")
+        return
+
+    providers = await usercontext.get_providers(session, cfg, uid)
+    catalog = await usercontext.get_catalog(session, cfg, uid, providers)
+    s = await repo.load_settings(session, uid)
     model = catalog.find(s.get("current_model"))
-    lines = [
-        "🤖 Привет! Я твой личный ИИ-бот.",
-    ]
+    lines = ["🤖 Привет! Я твой ИИ-бот."]
     if model:
         lines.append(f"Модель: {model.name} {model.badges()}")
-    # Онбординг: главная кнопка — панель; без ключей — сразу добавление ключа
+    kb_rows = [[InlineKeyboardButton(text="⚙️ Панель управления", callback_data="pnl:main")]]
     if not providers:
-        lines.append("\n⚠️ Пока ни один ИИ-провайдер не подключён.")
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🔑 Добавить API-ключ", callback_data="pnl:keys")],
-            [InlineKeyboardButton(text="⚙️ Открыть панель", callback_data="pnl:main")],
-        ])
-    else:
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="⚙️ Панель управления", callback_data="pnl:main")],
-        ])
-    await message.answer("\n".join(lines), reply_markup=kb)
+        lines.append("\n⚠️ Ни один провайдер не подключён — добавьте свой ключ.")
+        kb_rows.insert(0, [InlineKeyboardButton(text="🔑 Добавить API-ключ", callback_data="pnl:keys")])
+    await message.answer("\n".join(lines),
+                         reply_markup=InlineKeyboardMarkup(inline_keyboard=kb_rows))
 
 
 @router.message(Command("help"))
@@ -72,15 +82,15 @@ async def cmd_help(message: Message):
 
 
 @router.message(Command("new", "reset"))
-async def cmd_new(message: Message, session: AsyncSession):
+async def cmd_new(message: Message, session: AsyncSession, uid: int):
     await repo.clear_history(session, message.chat.id)
     await message.answer("🧹 Память диалога очищена. Начинаем заново.")
 
 
 @router.message(Command("history"))
-async def cmd_history(message: Message, session: AsyncSession):
+async def cmd_history(message: Message, session: AsyncSession, uid: int):
     """Последние сообщения диалога + лимит памяти."""
-    s = await repo.load_settings(session)
+    s = await repo.load_settings(session, uid)
     rows = await repo.get_history(session, message.chat.id, 12)
     if not rows:
         await message.answer("История пуста. Лимит памяти: /panel → 🎛 Параметры.")
@@ -95,10 +105,12 @@ async def cmd_history(message: Message, session: AsyncSession):
 
 
 @router.message(Command("refresh"))
-async def cmd_refresh(message: Message, catalog: CatalogStore, providers: dict[str, LLMProvider]):
-    status = await message.answer("🔄 Обновляю каталог…")
-    models, warnings = await load_catalog(providers)
-    catalog.replace(models, warnings)
-    lines = [f"✅ Каталог обновлён: {len(models)} моделей."]
-    lines += [f"⚠️ {w}" for w in warnings]
-    await status.edit_text("\n".join(lines))
+async def cmd_refresh(message: Message, session: AsyncSession, cfg: Settings, uid: int):
+    usercontext.invalidate_catalogs()
+    status = await message.answer("🔄 Обновляю каталог моделей…")
+    providers = await usercontext.get_providers(session, cfg, uid)
+    catalog = await usercontext.get_catalog(session, cfg, uid, providers)
+    lines = [f"✅ Каталог обновлён: {len(catalog)} моделей."]
+    lines += [f"⚠️ {w}" for w in catalog.warnings]
+    with contextlib.suppress(Exception):
+        await status.edit_text("\n".join(lines))

@@ -38,8 +38,8 @@ def _cost_line(m: ModelInfo) -> str:
 
 
 @router.message(Command("model"))
-async def cmd_model(message: Message, session: AsyncSession, catalog: CatalogStore, providers: dict[str, LLMProvider]):
-    s = await repo.load_settings(session)
+async def cmd_model(message: Message, session: AsyncSession, catalog: CatalogStore, providers: dict[str, LLMProvider], uid: int):
+    s = await repo.load_settings(session, uid)
     models = usable_models(catalog.models, providers)
     if not models:
         await message.answer(
@@ -57,13 +57,13 @@ async def cmd_model(message: Message, session: AsyncSession, catalog: CatalogSto
 
 
 @router.callback_query(F.data.startswith("mp:"))
-async def cb_page(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStore, providers: dict):
+async def cb_page(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStore, providers: dict, uid: int):
     models = usable_models(catalog.models, providers)
     if not models:
         await cb.answer("Каталог пуст", show_alert=True)
         return
     page = int(cb.data.removeprefix("mp:"))
-    s = await repo.load_settings(session)
+    s = await repo.load_settings(session, uid)
     if cb.message:
         await cb.message.edit_reply_markup(
             reply_markup=models_kb(models, page, s.get("current_model"), back=True)
@@ -72,7 +72,7 @@ async def cb_page(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStor
 
 
 @router.callback_query(F.data.startswith("ms:"))
-async def cb_select(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStore, providers: dict):
+async def cb_select(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStore, providers: dict, uid: int):
     model = catalog.by_hash(cb.data.removeprefix("ms:"))
     if model is None:
         await cb.answer("Каталог обновился — откройте /model заново", show_alert=True)
@@ -80,7 +80,7 @@ async def cb_select(cb: CallbackQuery, session: AsyncSession, catalog: CatalogSt
     if model.slug not in {m.slug for m in usable_models(catalog.models, providers)}:
         await cb.answer("Модель больше недоступна (нет ключа провайдера)", show_alert=True)
         return
-    await repo.set_setting(session, "current_model", model.slug)
+    await repo.set_setting(session, uid, "current_model", model.slug)
     await cb.answer(f"Выбрано: {model.name}")
     if cb.message:
         await cb.message.edit_text(

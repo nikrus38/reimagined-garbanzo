@@ -11,6 +11,12 @@ class Settings(BaseSettings):
     owner_id: int = 0
     db_path: str = "data/bot.db"
 
+    # Мини-апп «Панель» (Telegram Web App)
+    panel_port: int = 8080
+    # Кому слушать внутри процесса. 127.0.0.1 для локального запуска;
+    # в Docker — 0.0.0.0 (наружу всё равно только localhost хоста: ports "127.0.0.1:8080:8080")
+    panel_bind: str = "127.0.0.1"
+
     # Провайдеры ИИ. Пустое значение = провайдер выключен.
     openai_api_key: str = ""
     openrouter_api_key: str = ""

@@ -98,9 +98,9 @@ async def tavily_search(api_key: str, query: str, max_results: int = 5) -> list[
         ]
 
 
-async def web_search(cfg: Settings, query: str, max_results: int = 5) -> list[dict]:
-    """Единая точка: Tavily (премиум, если есть ключ) иначе DuckDuckGo (без ключа)."""
-    if cfg and getattr(cfg, "tavily_api_key", ""):
+async def web_search(cfg: Settings, query: str, max_results: int = 5, owner: bool = False) -> list[dict]:
+    """Единая точка: Tavily (премиум, только владелец с ключом) иначе DuckDuckGo (без ключа)."""
+    if owner and cfg and getattr(cfg, "tavily_api_key", ""):
         try:
             results = await tavily_search(cfg.tavily_api_key, query, max_results)
             if results:

@@ -3,8 +3,10 @@ services:
     build: .
     env_file: .env
     volumes:
-      - ./data:/app/data   # SQLite-база и мастер-ключ переживают пересборки
-    # слушающих портов нет вообще: бот ходит наружу сам (long polling)
+      - ./data:/app/data   # SQLite-база, мастер-ключ и модель Whisper переживают пересборки
+    ports:
+      # панель слушает только localhost хоста; наружу публикует cloudflared-туннель
+      - "127.0.0.1:8080:8080"
     restart: unless-stopped   # автоподъём после перезагрузки сервера
     security_opt:
       - no-new-privileges:true

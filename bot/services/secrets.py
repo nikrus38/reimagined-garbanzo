@@ -1,26 +1,23 @@
-"""API-ключи, добавленные через чат: шифрование, маскировка, удаление.
+"""Ключи и агрегаторы per-user: шифрование, маскировка, хранение.
 
 Мастер-ключ Fernet генерируется в data/secret.key при первом использовании
-и лежит рядом с базой (попадает в тот же том). Сами ключи провайдеров
-шифруются им и хранятся в таблице settings под префиксом provider_key:.
+и лежит рядом с базой. Сами ключи шифруются им и хранятся в таблицах
+provider_keys / aggregators.
 """
 import logging
 import os
 from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import get_settings
-from ..db.models import SettingRow
+from ..db import repo
 
 log = logging.getLogger(__name__)
 
-KEY_PREFIX = "provider_key:"
 # Провайдеры с фиксированными эндпоинтами — им /addkey принимает ключ.
-# Ollama/compat/opencode требуют URL или CLI — остаются в .env.
-CHAT_KEY_PROVIDERS = ("openai", "openrouter", "anthropic", "gemini")
+CHAT_KEY_PROVIDERS = ("openai", "openrouter", "anthropic", "gemini", "groq")
 
 
 def _master_key_path() -> Path:
@@ -40,6 +37,18 @@ def _fernet() -> Fernet:
     return Fernet(path.read_bytes())
 
 
+def encrypt(text: str) -> str:
+    return _fernet().encrypt(text.encode()).decode()
+
+
+def decrypt(token: str) -> str | None:
+    try:
+        return _fernet().decrypt(token.encode()).decode()
+    except InvalidToken:
+        log.error("не расшифровывается (мастер-ключ сменился?) — удалите и добавьте заново")
+        return None
+
+
 def mask(key: str) -> str:
     """Маска для отображения: никогда не показываем ключ целиком."""
     if not key:
@@ -49,28 +58,41 @@ def mask(key: str) -> str:
     return f"{key[:6]}…{key[-4:]}"
 
 
-async def store_key(s: AsyncSession, provider: str, api_key: str) -> None:
-    token = _fernet().encrypt(api_key.encode()).decode()
-    await s.merge(SettingRow(key=KEY_PREFIX + provider, value=token))
-    await s.commit()
+# --- ключи провайдеров ---
+
+async def store_key(s: AsyncSession, user_id: int, provider: str, api_key: str) -> None:
+    await repo.store_key_row(s, user_id, provider, encrypt(api_key))
 
 
-async def delete_key(s: AsyncSession, provider: str) -> None:
-    row = await s.get(SettingRow, KEY_PREFIX + provider)
-    if row:
-        await s.delete(row)
-        await s.commit()
+async def delete_key(s: AsyncSession, user_id: int, provider: str) -> None:
+    await repo.delete_key_row(s, user_id, provider)
 
 
-async def load_keys(s: AsyncSession) -> dict[str, str]:
-    """{name: расшифрованный ключ} — только добавленные через чат."""
+async def load_keys(s: AsyncSession, user_id: int) -> dict[str, str]:
+    """{provider: расшифрованный ключ} — только добавленные пользователем."""
     out: dict[str, str] = {}
-    f = _fernet()
-    rows = await s.execute(select(SettingRow).where(SettingRow.key.like(KEY_PREFIX + "%")))
-    for row in rows.scalars():
-        name = row.key.removeprefix(KEY_PREFIX)
-        try:
-            out[name] = f.decrypt(row.value.encode()).decode()
-        except InvalidToken:
-            log.error("ключ %s не расшифровывается (мастер-ключ сменился?) — удалите и добавьте заново: /delkey %s", name, name)
+    for provider, token in (await repo.load_key_rows(s, user_id)).items():
+        plain = decrypt(token)
+        if plain:
+            out[provider] = plain
+    return out
+
+
+# --- свои агрегаторы (OpenAI-совместимые endpoint'ы) ---
+
+async def add_agg(s: AsyncSession, user_id: int, name: str, base_url: str, api_key: str) -> None:
+    await repo.add_aggregator(s, user_id, name, base_url, encrypt(api_key))
+
+
+async def delete_agg(s: AsyncSession, user_id: int, name: str) -> None:
+    await repo.delete_aggregator(s, user_id, name)
+
+
+async def load_aggs(s: AsyncSession, user_id: int) -> list[dict]:
+    """[{name, base_url, api_key(plain)}] — расшифрованные агрегаторы пользователя."""
+    out = []
+    for row in await repo.list_aggregator_rows(s, user_id):
+        plain = decrypt(row.api_key)
+        if plain:
+            out.append({"name": row.name, "base_url": row.base_url, "api_key": plain})
     return out

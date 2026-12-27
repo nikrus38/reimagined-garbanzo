@@ -10,9 +10,11 @@ from .opencode_provider import OpencodeProvider
 from .openai_compat import OpenAICompatProvider
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 
 
 def build_providers(cfg: Settings) -> dict[str, LLMProvider]:
+    """env-провайдеры (только для владельца)."""
     providers: dict[str, LLMProvider] = {}
     if cfg.openai_api_key:
         providers["openai"] = OpenAICompatProvider("openai", cfg.openai_api_key)
@@ -24,6 +26,8 @@ def build_providers(cfg: Settings) -> dict[str, LLMProvider]:
         providers["anthropic"] = AnthropicProvider(cfg.anthropic_api_key)
     if cfg.gemini_api_key:
         providers["gemini"] = GeminiProvider(cfg.gemini_api_key)
+    if cfg.groq_api_key:
+        providers["groq"] = OpenAICompatProvider("groq", cfg.groq_api_key, base_url=GROQ_BASE_URL)
     if cfg.ollama_base_url:
         providers["ollama"] = OpenAICompatProvider("ollama", "ollama", base_url=cfg.ollama_base_url)
     if cfg.compat_base_url and cfg.compat_api_key:
@@ -44,4 +48,6 @@ def make_provider(name: str, api_key: str) -> LLMProvider:
         return AnthropicProvider(api_key)
     if name == "gemini":
         return GeminiProvider(api_key)
+    if name == "groq":
+        return OpenAICompatProvider("groq", api_key, base_url=GROQ_BASE_URL)
     raise ValueError(f"ключ через чат не поддерживается для: {name}")

@@ -132,8 +132,8 @@ def test_builder_no_system_when_prompt_empty():
 
 async def test_pipeline_db_to_wire(openai_mock, session):
     # пользователь что-то рассказал боту раньше
-    await repo.add_message(session, 1, "user", "мой любимый цвет — синий")
-    await repo.add_message(session, 1, "assistant", "Запомнил!")
+    await repo.add_message(session, 7, 1, "user", "мой любимый цвет — синий")
+    await repo.add_message(session, 7, 1, "assistant", "Запомнил!")
     s = dict(DEFAULT_SETTINGS)
     s["system_prompt"] = "Ты помощник."
     s["memory_facts"] = ["живу в Хельсинки"]
@@ -159,7 +159,7 @@ async def test_pipeline_db_to_wire(openai_mock, session):
 
 async def test_pipeline_respects_history_limit(openai_mock, session):
     for i in range(30):
-        await repo.add_message(session, 1, "user", f"сообщение {i}")
+        await repo.add_message(session, 7, 1, "user", f"сообщение {i}")
     s = dict(DEFAULT_SETTINGS)
     history = await repo.get_history(session, 1, 10)  # лимит памяти 10
     msgs = _build_messages(s, history, "итак?")

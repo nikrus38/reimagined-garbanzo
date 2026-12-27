@@ -37,7 +37,7 @@ MAX_URL_CHARS = 40_000
 
 @router.message(F.document)
 async def on_document(message: Message, bot: Bot, session: AsyncSession,
-                      catalog: CatalogStore, providers: dict, cfg: Settings):
+                      catalog: CatalogStore, providers: dict, cfg: Settings, uid: int):
     doc = message.document
     name = doc.file_name or "file"
     ext = Path(name).suffix.lower()
@@ -81,7 +81,7 @@ async def on_document(message: Message, bot: Bot, session: AsyncSession,
 
 @router.message(Command("url"))
 async def cmd_url(message: Message, command: CommandObject, session: AsyncSession,
-                  catalog: CatalogStore, providers: dict, cfg: Settings):
+                  catalog: CatalogStore, providers: dict, cfg: Settings, uid: int):
     url = (command.args or "").strip()
     if not url.startswith(("http://", "https://")):
         await message.answer("Использование: /url <ссылка> — прочитаю страницу и отвечу по ней.")
@@ -111,14 +111,15 @@ async def cmd_url(message: Message, command: CommandObject, session: AsyncSessio
 
 @router.message(Command("web"))
 async def cmd_web(message: Message, command: CommandObject, session: AsyncSession,
-                  catalog: CatalogStore, providers: dict, cfg: Settings):
+                  catalog: CatalogStore, providers: dict, cfg: Settings, uid: int):
     query = (command.args or "").strip()
     if not query:
         await message.answer("Использование: /web <запрос> — найду и соберу ответ со ссылками.")
         return
     status = await message.answer("🔍 Ищу…")
     try:
-        results = await web_search(cfg, query, 5)
+        # ???????-Tavily ? ?????? ??? ????????? (??? ????); ????????? DDG ??? ?????
+        results = await web_search(cfg, query, 5, owner=uid == cfg.owner_id)
     except Exception as e:  # noqa: BLE001
         await status.edit_text(f"⚠️ Поиск не удался: {e.__class__.__name__}. DuckDuckGo мог нас притормозить, попробуйте снова.")
         return
@@ -138,7 +139,7 @@ async def cmd_web(message: Message, command: CommandObject, session: AsyncSessio
 @router.message(Command("image"))
 async def cmd_image(message: Message, command: CommandObject, session: AsyncSession, providers: dict):
     prompt = (command.args or "").strip()
-    s = await repo.load_settings(session)
+    s = await repo.load_settings(session, uid)
     if not s["image_gen"]:
         await message.answer("🎨 Генерация картинок выключена. Панель → ⚙️ Функции")
         return
@@ -160,8 +161,8 @@ async def cmd_image(message: Message, command: CommandObject, session: AsyncSess
 
 @router.message(Command("ocr"))
 async def cmd_ocr(message: Message, bot: Bot, session: AsyncSession, catalog: CatalogStore,
-                 providers: dict, cfg: Settings):
-    s = await repo.load_settings(session)
+                 providers: dict, cfg: Settings, uid: int):
+    s = await repo.load_settings(session, uid)
     if not s["vision"]:
         await message.answer("📷 Обработка фото выключена. Панель → ⚙️ Функции")
         return

@@ -49,20 +49,20 @@ def test_estimate_without_context_window():
 # --- локальный учёт (repo) ---
 
 async def test_usage_avg(session):
-    assert await repo.usage_avg(session, "openai/gpt-4o") == (0, 0, 0)
-    await repo.add_usage(session, "openai/gpt-4o", 1000, 500, 0.0075)
-    await repo.add_usage(session, "openai/gpt-4o", 2000, 1000, 0.015)
-    await repo.add_usage(session, "openai/gpt-4o", 3000, 1500, 0.0225)
-    avg_in, avg_out, n = await repo.usage_avg(session, "openai/gpt-4o")
+    assert await repo.usage_avg(session, 7, "openai/gpt-4o") == (0, 0, 0)
+    await repo.add_usage(session, 7, "openai/gpt-4o", 1000, 500, 0.0075)
+    await repo.add_usage(session, 7, "openai/gpt-4o", 2000, 1000, 0.015)
+    await repo.add_usage(session, 7, "openai/gpt-4o", 3000, 1500, 0.0225)
+    avg_in, avg_out, n = await repo.usage_avg(session, 7, "openai/gpt-4o")
     assert n == 3
     assert avg_in == 2000 and avg_out == 1000
 
 
 async def test_spend_by_vendor_month(session):
-    await repo.add_usage(session, "openai/gpt-4o", 100, 50, 0.01)
-    await repo.add_usage(session, "openai/o3", 100, 50, 0.02)
-    await repo.add_usage(session, "anthropic/claude-x", 10, 10, 1.0)
-    spend = await repo.spend_by_vendor_month(session)
+    await repo.add_usage(session, 7, "openai/gpt-4o", 100, 50, 0.01)
+    await repo.add_usage(session, 7, "openai/o3", 100, 50, 0.02)
+    await repo.add_usage(session, 7, "anthropic/claude-x", 10, 10, 1.0)
+    spend = await repo.spend_by_vendor_month(session, 7)
     assert spend["openai"] == 0.03
     assert spend["anthropic"] == 1.0
     assert "google" not in spend
