@@ -78,7 +78,7 @@ def _json(data, status=200) -> web.Response:
 class Panel:
     """Сборка aiohttp-приложения; держит ссылки на bot/pool/cfg."""
 
-    def __init__(self, cfg: Settings, bot, pool, loop):
+    def __init__(self, cfg: Settings, bot, pool):
         self.cfg = cfg
         self.bot = bot
         self.pool = pool
@@ -159,8 +159,6 @@ class Panel:
         providers = await usercontext.get_providers(session, cfg, uid)
         catalog = await usercontext.get_catalog(session, cfg, uid, providers)
         keys = await repo.load_key_rows(session, uid)
-        keys_masked = {p: (mask(_decrypt_safe(t)) if p in keys else None)
-                      for p, t in keys.items()}
         from ..services.secrets import decrypt as _dec
         keys_masked = {}
         for p in CHAT_KEY_PROVIDERS:
