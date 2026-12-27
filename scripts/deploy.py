@@ -139,25 +139,10 @@ def main() -> None:
     run(ssh, f"cd {REMOTE} && docker compose ps --format 'table {{{{.Name}}}}\t{{{{.Status}}}}'")
     run(ssh, f"cd {REMOTE} && sleep 5 && docker compose logs --tail 25 bot | tail -25")
 
-    log("=== туннель панели (TMA) ===")
-    arch = run(ssh, "uname -m", quiet=True).strip()
-    cf_bin = "cloudflared-linux-arm64" if "arm" in arch else "cloudflared-linux-amd64"
-    run(ssh, f"command -v cloudflared >/dev/null || (curl -fsSL -o /usr/local/bin/cloudflared "
-             f"https://github.com/cloudflare/cloudflared/releases/latest/download/{cf_bin} "
-             f"&& chmod +x /usr/local/bin/cloudflared)", timeout=300, check=False)
-    run(ssh, f"cp {REMOTE}/deploy/panel-tunnel.service /etc/systemd/system/telegram-ai-bot-tunnel.service")
-    run(ssh, "systemctl daemon-reload && systemctl enable telegram-ai-bot-tunnel >/dev/null 2>&1; "
-             "systemctl restart telegram-ai-bot-tunnel")
-    run(ssh, "sleep 12", timeout=30)
-    tunnel_url = run(ssh, "journalctl -u telegram-ai-bot-tunnel --no-pager | "
-                         "grep -oE 'https://[a-z0-9-]+\\.trycloudflare\\.com' | tail -1",
-                     check=False, quiet=True).strip()
-    if tunnel_url:
-        log(f"панель: {tunnel_url}")
-        run(ssh, f"curl -fsS {tunnel_url}/healthz", check=False)
-    else:
-        log("⚠️ URL туннеля не найден — проверьте: journalctl -u telegram-ai-bot-tunnel -f")
-
+    log("=== панель на домене (Caddy + Let's Encrypt) ===")
+    run(ssh, "systemctl is-active caddy >/dev/null || (apt-get install -y -qq caddy && systemctl enable --now caddy)",
+        check=False)
+    run(ssh, "curl -fsS https://telegram-bot-shefchik.duckdns.org/healthz", check=False)
     log("=== статус контейнера ===")
     state = run(ssh, f"cd {REMOTE} && docker compose ps --format '{{{{.Status}}}}'", quiet=True)
     log(f"контейнер: {state.strip()}")

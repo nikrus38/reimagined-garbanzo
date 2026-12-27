@@ -39,8 +39,12 @@ TOGGLE_KEYS = tuple(k for k, _ in SETTINGS_META)
 INITDATA_MAX_AGE_S = 24 * 3600  # freshness: подпись живёт сутки
 SLUG_SAFE = re.compile(r"^[A-Za-z0-9._:@/\-]+$")  # charset для модельных slug'ов (XSS fix)
 CSP = (
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-    "connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'"
+    "default-src 'self'; "
+    # SPA целиком inline + telegram-web-app.js с telegram.org — иначе панель не стартует
+    "script-src 'self' 'unsafe-inline' https://telegram.org; "
+    "style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; "
+    # Telegram Web/Desktop открывает мини-апп в iframe с web.telegram.org
+    "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org"
 )
 
 # токен для /internal/*: генерируется при старте, передаётся туннель-скрипту
