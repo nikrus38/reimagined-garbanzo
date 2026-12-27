@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     # Веб-поиск /web (https://tavily.com — бесплатный ключ)
     tavily_api_key: str = ""
 
+    # Голос: Groq — бесплатный whisper-large-v3-turbo (https://console.groq.com)
+    groq_api_key: str = ""
+    # Локальный faster-whisper (последний рубеж, 0₽): tiny/base/small
+    whisper_model: str = "small"
+    whisper_compute: str = "int8"
+
     opencode_enabled: bool = False
 
 

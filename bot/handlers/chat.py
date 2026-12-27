@@ -12,8 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..catalog.store import CatalogStore
 from ..config import Settings
 from ..db import repo
-from ..providers.base import LLMProvider, ProviderError
-from ..services import chat_service
+from ..providers.base import LLMProvider
+from ..services import chat_service, stt
+from ..services.stt import SttError
 
 router = Router(name="chat")
 
@@ -35,19 +36,18 @@ async def on_photo(message: Message, bot: Bot, session: AsyncSession, catalog: C
 
 
 @router.message(F.voice)
-async def on_voice(message: Message, bot: Bot, session: AsyncSession, catalog: CatalogStore, providers: dict, cfg: Settings):
+async def on_voice(message: Message, bot: Bot, session: AsyncSession, catalog: CatalogStore,
+                   providers: dict, cfg: Settings):
     s = await repo.load_settings(session)
     if not s["voice"]:
         await message.answer("🎙 Распознавание голоса выключено. Включить: /settings")
         return
-    if "openai" not in providers:
-        await message.answer("🎙 Распознавание голоса требует OPENAI_API_KEY (Whisper) в .env.")
-        return
     buf = await bot.download(message.voice)
     status = await message.answer("🎙 Распознаю…")
     try:
-        text = await providers["openai"].transcribe(buf.getvalue(), "audio/ogg")
-    except ProviderError as e:
+        # цепочка: Groq (бесплатно) -> OpenAI -> локальный faster-whisper (0₽)
+        text = await stt.transcribe(buf.getvalue(), cfg, providers)
+    except SttError as e:
         await status.edit_text(f"⚠️ {e}")
         return
     if not text.strip():
