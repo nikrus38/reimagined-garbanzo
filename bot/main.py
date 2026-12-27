@@ -76,9 +76,8 @@ async def main() -> None:
         dp.include_router(r)
 
     await bot.set_my_commands([BotCommand(command=c, description=d) for c, d in COMMANDS])
-    # сбросить кнопку меню, если раньше была устаревшая веб-панель
-    with contextlib.suppress(Exception):
-        await bot.set_chat_menu_button()
+    # НЕ сбрасываем кнопку меню при старте — туннель установит web-app кнопку сам
+    # (сброс раньше делался для отладки TMA, теперь он ломает UX)
 
     # Мини-апп «Панель»: локальный aiohttp; наружу публикует туннель,
     # который сообщит URL через /internal/set-url — кнопка меню появится сама
