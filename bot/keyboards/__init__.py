@@ -19,6 +19,7 @@ SETTINGS_META: list[tuple[str, str]] = [
     ("memory", "Память диалога"),
     ("auto_route", "Автовыбор модели под задачу"),
     ("web_auto", "🔍 Автопоиск (модель сама ищет)"),
+    ("render_image", "🖼 Ответ картинкой"),
 ]
 
 

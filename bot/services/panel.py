@@ -160,6 +160,7 @@ class Panel:
             web.post("/api/agg", self.handle_agg),
             web.post("/api/model", self.handle_model),
             web.post("/api/theme", self.handle_theme),
+            web.post("/api/imgfmt", self.handle_imgfmt),
             web.post("/api/balance", self.handle_balance),
             web.post("/api/invite", self.handle_invite),
             web.post("/api/revoke", self.handle_revoke),
@@ -281,6 +282,7 @@ class Panel:
             "uid": uid,
             "is_owner": uid == cfg.owner_id,
             "theme": s.get("theme", ""),
+            "imgfmt": s.get("image_format") or "jpeg",
             "profile": {
                 "system_prompt": s["system_prompt"],
                 "style_name": s.get("style_name") or "",
@@ -411,6 +413,17 @@ class Panel:
         if theme not in ("", "dark", "light"):
             return _json({"error": "тема: dark|light|пусто"}, status=400)
         await repo.set_setting(session, uid, "theme", theme)
+        return _json({"ok": True})
+
+    async def handle_imgfmt(self, request: web.Request) -> web.Response:
+        uid, session = await self._user(request)
+        if uid is None:
+            return _json({"error": "нет доступа"}, status=403)
+        body = await request.json()
+        fmt = str(body.get("format", "")).lower()
+        if fmt not in ("jpeg", "png", "pdf"):
+            return _json({"error": "формат: jpeg|png|pdf"}, status=400)
+        await repo.set_setting(session, uid, "image_format", fmt)
         return _json({"ok": True})
 
     async def handle_balance(self, request: web.Request) -> web.Response:
@@ -961,6 +974,7 @@ const FEAT = {
   memory:['book','Память диалога','Контекст последних сообщений'],
   auto_route:['shuffle','Автовыбор модели','Подмена под задачу: фото → vision-модель'],
   web_auto:['globe','Автопоиск','Поиск и чтение ссылок'],
+  render_image:['image','Ответ картинкой','Тот же ответ приходит фото (без ИИ)'],
 };
 function rFuncs(){
   const rows = Object.entries(S.settings).map(([k,v])=>{
@@ -969,7 +983,18 @@ function rFuncs(){
       <div class="rb"><div class="rt">${esc(f[1])}</div>${f[2]?`<div class="rs">${esc(f[2])}</div>`:''}</div>
       <button class="sw ${v?'on':''}" role="switch" aria-checked="${v}" aria-label="${esc(f[1])}" onclick="tog('${esc(k)}')"></button></div>`;
   }).join('');
-  $('tab-funcs').innerHTML = `<section class="sec"><div class="sec-h"><h2>Возможности</h2></div><div class="grp">${rows}</div></section>`;
+  const fmtChips = ['jpeg','png','pdf'].map(f=>
+    `<button class="chip ${S.imgfmt===f?'on':''}" onclick="setImgFmt('${f}')">${f==='pdf'?'PDF':f.toUpperCase()}</button>`).join('');
+  $('tab-funcs').innerHTML = `
+    <section class="sec"><div class="sec-h"><h2>Возможности</h2></div><div class="grp">${rows}</div></section>
+    <section class="sec"><div class="sec-h"><h2>Формат картинки ответа</h2><span class="meta">${S.imgfmt==='pdf'?'документ':'фото'}</span></div>
+      <div class="grp"><div class="pad stack"><div class="chips sm">${fmtChips}</div>
+        <p class="hint">JPEG и PNG приходят как фото, PDF — документом. Используется, когда включена «Ответ картинкой».</p>
+      </div></div></section>`;
+}
+async function setImgFmt(f){
+  try{ await api('/api/imgfmt',{format:f}); S.imgfmt=f; rFuncs(); toast('Формат: '+f.toUpperCase()); }
+  catch(e){ toast(e.message); }
 }
 async function tog(k){ const v=!S.settings[k]; S.settings[k]=v; render();
   try{ await api('/api/toggle',{key:k}); }catch(e){ toast(e.message); refresh(); } }

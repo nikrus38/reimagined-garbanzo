@@ -23,6 +23,8 @@ DEFAULT_SETTINGS: dict = {
     "memory": True,         # помнить историю диалога
     "auto_route": True,      # авто-подмена модели под задачу (фото -> vision-модель)
     "web_auto": True,        # автопоиск: модель сама решает, когда звать web_search
+    "render_image": False,   # присылать ответ также картинкой (пост-обработка, без ИИ)
+    "image_format": "jpeg",  # jpeg | png | pdf — формат картинки ответа
     "budget_usd": 0.0,       # месячный лимит трат; 0 = без лимита
     "temperature": 0.7,
     "top_p": 1.0,            # 1.0 = не отправлять провайдеру

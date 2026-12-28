@@ -19,7 +19,7 @@ import logging
 import time
 
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from ..catalog.capabilities import Capability, ModelInfo
 from ..catalog.router import first_usable, route, usable_models
@@ -31,6 +31,7 @@ from ..providers.base import (
 )
 from ..utils.telegram import send_long
 from .cost import cost_usd
+from .textimage import render_answer
 from .urlfetch import fetch_page
 from .websearch import format_results, web_search
 
@@ -460,6 +461,29 @@ async def answer(
             await status.delete()
         await send_long(None, full, parse_mode=parse_mode, reply_markup=_regen_kb(),
                         bot=message.bot, chat_id=chat_id)
+
+    # --- по желанию: тот же ответ картинкой/PDF (без нейросети) ---
+    if s.get("render_image"):
+        await _send_answer_image(
+            message, buf, s.get("image_format") or "jpeg", light=(s.get("theme") == "light")
+        )
+
+
+async def _send_answer_image(message: Message, text: str, fmt: str, light: bool) -> None:
+    """Рендер текста ответа в картинку/PDF и отправка следом. Ошибки не ломают ответ."""
+    try:
+        data = await asyncio.to_thread(render_answer, text, fmt, light)
+    except Exception as e:  # noqa: BLE001
+        log.warning("render answer image failed: %s", e.__class__.__name__)
+        return
+    try:
+        if fmt == "pdf":
+            await message.answer_document(BufferedInputFile(data, filename="answer.pdf"))
+        else:
+            ext = "png" if fmt == "png" else "jpg"
+            await message.answer_photo(BufferedInputFile(data, filename=f"answer.{ext}"))
+    except Exception as e:  # noqa: BLE001
+        log.warning("send answer image failed: %s", e.__class__.__name__)
 
 
 async def _stream(

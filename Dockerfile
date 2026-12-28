@@ -2,6 +2,11 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
+# Шрифт с кириллицей для рендера ответа в картинку (Pillow)
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
+
 # Завискости отдельным слоем — кэшируется
 COPY pyproject.toml ./
 COPY bot ./bot

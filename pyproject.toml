@@ -18,6 +18,7 @@ dependencies = [
     "telegramify-markdown>=0.5",
     "faster-whisper>=1.0,<2",
     "av>=14,<16",  # faster-whisper зовёт av.open(metadata_errors=...) — в av>=16 параметр удалён
+    "Pillow>=10",  # рендер ответа в картинку/PDF (текст, без браузера)
 ]
 
 [project.optional-dependencies]
