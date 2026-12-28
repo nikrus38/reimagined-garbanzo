@@ -55,6 +55,27 @@ def test_unknown_vendor_goes_to_openrouter():
     assert api_id == "deepseek/deepseek-chat"
 
 
+def test_own_aggregator_routed_by_vendor_name():
+    # свой агрегатор с именем = vendor: deepseek/… идёт в него, а не в OpenRouter
+    p = _providers(deepseek=True)
+    provider, api_id = route("deepseek/deepseek-chat", p)
+    assert provider.name == "deepseek"
+    assert api_id == "deepseek-chat"
+
+
+def test_own_aggregator_preferred_over_openrouter():
+    p = _providers(openrouter=True, deepseek=True)
+    provider, api_id = route("deepseek/deepseek-chat", p)
+    assert provider.name == "deepseek"
+
+
+def test_groq_models_route_to_groq_provider():
+    p = _providers(groq=True, openrouter=True)
+    provider, api_id = route("groq/llama-3.3-70b", p)
+    assert provider.name == "groq"
+    assert api_id == "llama-3.3-70b"
+
+
 def test_ollama_never_routed_to_openrouter():
     # ollama не настроен — локальной модели нет пути, даже с ключом OpenRouter
     assert route("ollama/llama3.1:8b", _providers(openrouter=True)) is None

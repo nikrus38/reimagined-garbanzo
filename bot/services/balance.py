@@ -72,24 +72,21 @@ def usage_month_text(rows: list) -> str:
     return "\n".join(lines)
 
 
-async def render_report(
+async def balance_data(
     session: AsyncSession, catalog: CatalogStore, providers: dict, cfg: Settings, uid: int
-) -> str:
-    """Текст для /balance и раздела панели: балансы + запас хода текущей модели."""
+) -> dict:
+    """Структурированные данные баланса и запаса хода (для панели и текста)."""
     s = await repo.load_settings(session, uid)
-    lines = ["💰 Баланс и запас хода", ""]
+    out: dict = {"openrouter": None, "vendors": [], "local": "ollama" in providers, "model": None}
 
-    or_left: float | None = None
+    left: float | None = None
     if "openrouter" in providers:
         creds = await openrouter_credits(providers["openrouter"].client.api_key)
         if creds:
-            or_left = creds["total"] - creds["used"]
-            lines.append(
-                f"OpenRouter: куплено ${creds['total']:.2f} · потрачено ${creds['used']:.2f} · "
-                f"остаток ≈ ${or_left:.2f}"
-            )
+            left = creds["total"] - creds["used"]
+            out["openrouter"] = {"total": creds["total"], "used": creds["used"], "left": left}
         else:
-            lines.append("OpenRouter: баланс недоступен (проверьте ключ: /keys)")
+            out["openrouter"] = {"error": True}
 
     # траты группируются по vendor-префиксу slug'а: у Gemini это "google"
     spend = await repo.spend_by_vendor_month(session, uid)
@@ -97,43 +94,80 @@ async def render_report(
                     "gemini": spend.get("google", 0)}
     for vendor, title in (("openai", "OpenAI"), ("anthropic", "Anthropic"), ("gemini", "Google Gemini")):
         if vendor in providers:
-            lines.append(f"{title}: баланс API не отдаёт · через бота за месяц ${vendor_spend[vendor]:.2f}")
-    if "ollama" in providers:
+            out["vendors"].append({"vendor": vendor, "title": title, "month": vendor_spend[vendor]})
+
+    model = catalog.find(s.get("current_model")) or first_usable(catalog.models, providers)
+    if model is not None:
+        info: dict = {"name": model.name, "in": model.input_cost, "out": model.output_cost,
+                      "context": model.context_window,
+                      "free": not model.input_cost and not model.output_cost}
+        if info["free"]:
+            info["free_reason"] = "локальная" if model.vendor == "ollama" else "цены нет в каталоге"
+        else:
+            avg_in, avg_out, n = await repo.usage_avg(session, uid, model.slug)
+            if not n:
+                avg_in, avg_out = DEFAULT_AVG_IN, DEFAULT_AVG_OUT
+                info["basis"] = "прикидка по типовому запросу, истории ещё нет"
+            else:
+                info["basis"] = f"по вашему среднему за {n} запросов"
+            est = estimate(left if left is not None else 0.0, model, avg_in, avg_out)
+            info.update({
+                "avg_in": avg_in, "avg_out": avg_out,
+                "cost_per_request": est["cost_per_request"],
+                "requests_left": est["requests_left"],
+                "full_context_cost": est["full_context_cost"],
+                "full_contexts_left": est["full_contexts_left"],
+            })
+        out["model"] = info
+    return out
+
+
+def format_report(data: dict) -> str:
+    """Текст для /balance из структурированных данных."""
+    lines = ["💰 Баланс и запас хода", ""]
+    orr = data.get("openrouter")
+    if orr is not None:
+        if orr.get("error"):
+            lines.append("OpenRouter: баланс недоступен (проверьте ключ: /keys)")
+        else:
+            lines.append(
+                f"OpenRouter: куплено ${orr['total']:.2f} · потрачено ${orr['used']:.2f} · "
+                f"остаток ≈ ${orr['left']:.2f}"
+            )
+    for v in data["vendors"]:
+        lines.append(f"{v['title']}: баланс API не отдаёт · через бота за месяц ${v['month']:.2f}")
+    if data["local"]:
         lines.append("Ollama: локально, бесплатно")
 
-    # --- запас хода текущей модели ---
-    model = catalog.find(s.get("current_model")) or first_usable(catalog.models, providers)
     lines.append("")
-    if model is None:
-        lines.append("Модель не выбрана — выберите: /panel → 🧠 Модель")
+    m = data.get("model")
+    if m is None:
+        lines.append("Модель не выбрана — выберите: /panel → Модель")
         return "\n".join(lines)
-
-    if not model.input_cost and not model.output_cost:
-        why = "локальная" if model.vendor == "ollama" else "цены нет в каталоге"
-        lines.append(f"🧠 {model.name}: баланс не расходует ({why}).")
+    if m["free"]:
+        lines.append(f"🧠 {m['name']}: баланс не расходует ({m['free_reason']}).")
         return "\n".join(lines)
-
-    avg_in, avg_out, n = await repo.usage_avg(session, uid, model.slug)
-    if not n:
-        avg_in, avg_out = DEFAULT_AVG_IN, DEFAULT_AVG_OUT
-        basis = "прикидка по типовому запросу, истории ещё нет"
-    else:
-        basis = f"по вашему среднему за {n} запросов"
-
-    est = estimate(or_left if or_left is not None else 0.0, model, avg_in, avg_out)
-    lines.append(f"🧠 {model.name}: ${model.input_cost:.2f}/${model.output_cost:.2f} за 1M ткн (вх/вых)")
-    lines.append(f"Средний запрос ≈ {avg_in}+{avg_out} ткн → ${est['cost_per_request']:.4f}/запрос ({basis})")
-    if model.context_window and est["full_context_cost"]:
-        ctx_str = f"{model.context_window:,}".replace(",", " ")
-        lines.append(f"Полный контекст ({ctx_str} ткн) ≈ ${est['full_context_cost']:.2f}/запрос")
-    if or_left is not None:
-        if est["requests_left"] is not None:
-            lines.append(f"📉 Остатка ${or_left:.2f} хватит примерно на {int(est['requests_left'])} запросов")
-        if est["full_contexts_left"] is not None:
-            lines.append(f"…или на {int(est['full_contexts_left'])} максимально плотных (полный контекст)")
+    left = orr.get("left") if orr and not orr.get("error") else None
+    lines.append(f"🧠 {m['name']}: ${m['in']:.2f}/${m['out']:.2f} за 1M ткн (вх/вых)")
+    lines.append(f"Средний запрос ≈ {m['avg_in']}+{m['avg_out']} ткн → ${m['cost_per_request']:.4f}/запрос ({m['basis']})")
+    if m["context"] and m["full_context_cost"]:
+        ctx_str = f"{m['context']:,}".replace(",", " ")
+        lines.append(f"Полный контекст ({ctx_str} ткн) ≈ ${m['full_context_cost']:.2f}/запрос")
+    if left is not None:
+        if m["requests_left"] is not None:
+            lines.append(f"📉 Остатка ${left:.2f} хватит примерно на {int(m['requests_left'])} запросов")
+        if m["full_contexts_left"] is not None:
+            lines.append(f"…или на {int(m['full_contexts_left'])} максимально плотных (полный контекст)")
     else:
         lines.append(
             "«На сколько хватит» посчитаю, когда известен баланс: "
             "пока его отдаёт только OpenRouter."
         )
     return "\n".join(lines)
+
+
+async def render_report(
+    session: AsyncSession, catalog: CatalogStore, providers: dict, cfg: Settings, uid: int
+) -> str:
+    """Текст для /balance и раздела панели: балансы + запас хода текущей модели."""
+    return format_report(await balance_data(session, catalog, providers, cfg, uid))

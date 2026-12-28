@@ -22,7 +22,14 @@ FALLBACK: tuple[str, ...] = ("openrouter",)
 def route(slug: str, providers: dict[str, LLMProvider]) -> tuple[LLMProvider, str] | None:
     """-> (провайдер, id модели в его API) или None, если никто не настроен."""
     vendor, _, model_id = slug.partition("/")
-    for pname in NATIVE_PRIORITY.get(vendor, FALLBACK):
+    chain = NATIVE_PRIORITY.get(vendor)
+    if chain is None:
+        # свой агрегатор или провайдер с именем = vendor (deepseek/…, groq/…)
+        own = providers.get(vendor)
+        if own is not None and vendor != "openrouter":
+            return own, model_id
+        chain = FALLBACK
+    for pname in chain:
         provider = providers.get(pname)
         if provider is None:
             continue

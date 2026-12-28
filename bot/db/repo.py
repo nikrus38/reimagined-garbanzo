@@ -7,7 +7,10 @@ from datetime import datetime, timezone
 from sqlalchemy import BigInteger, delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .models import AggregatorRow, InviteRow, MessageRow, ProviderKeyRow, SettingRow, UsageRow, UserRow
+from .models import (
+    AggregatorRow, InviteRow, MessageRow, ProviderKeyRow, SettingRow, UsageRow, UserRow,
+    WebChatRow, WebMessageRow, WebSessionRow,
+)
 
 # Все настройки бота и их значения по умолчанию.
 DEFAULT_SETTINGS: dict = {
@@ -300,3 +303,82 @@ async def delete_aggregator(s: AsyncSession, user_id: int, name: str) -> None:
 async def list_aggregator_rows(s: AsyncSession, user_id: int) -> list[AggregatorRow]:
     res = await s.execute(select(AggregatorRow).where(AggregatorRow.user_id == user_id))
     return list(res.scalars())
+
+
+# --- веб-панель: сессии и чаты ---
+
+WEB_SESSION_TTL_DAYS = 30
+
+
+async def create_web_session(s: AsyncSession, token: str, user_id: int) -> None:
+    s.add(WebSessionRow(token=token, user_id=user_id))
+    await s.commit()
+
+
+async def get_web_session_uid(s: AsyncSession, token: str) -> int | None:
+    """uid по токену сессии (или None, если нет/истекла)."""
+    row = await s.get(WebSessionRow, token)
+    if row is None:
+        return None
+    created = row.created_at
+    if created and created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    if created and (datetime.now(timezone.utc) - created).days > WEB_SESSION_TTL_DAYS:
+        return None
+    return row.user_id
+
+
+async def create_web_chat(s: AsyncSession, user_id: int, title: str = "Новый чат") -> WebChatRow:
+    row = WebChatRow(user_id=user_id, title=title)
+    s.add(row)
+    await s.commit()
+    await s.refresh(row)
+    return row
+
+
+async def list_web_chats(s: AsyncSession, user_id: int) -> list[WebChatRow]:
+    res = await s.execute(
+        select(WebChatRow).where(WebChatRow.user_id == user_id)
+        .order_by(WebChatRow.updated_at.desc(), WebChatRow.id.desc())
+    )
+    return list(res.scalars())
+
+
+async def get_web_chat(s: AsyncSession, chat_id: int, user_id: int) -> WebChatRow | None:
+    row = await s.get(WebChatRow, chat_id)
+    if row is not None and row.user_id == user_id:
+        return row
+    return None
+
+
+async def delete_web_chat(s: AsyncSession, chat_id: int, user_id: int) -> None:
+    row = await get_web_chat(s, chat_id, user_id)
+    if row is None:
+        return
+    await s.delete(row)
+    await s.execute(delete(WebMessageRow).where(WebMessageRow.chat_id == chat_id))
+    await s.commit()
+
+
+async def rename_web_chat(s: AsyncSession, chat_id: int, title: str) -> None:
+    row = await s.get(WebChatRow, chat_id)
+    if row is not None:
+        row.title = title
+        await s.commit()
+
+
+async def add_web_message(s: AsyncSession, chat_id: int, role: str, content: str) -> None:
+    s.add(WebMessageRow(chat_id=chat_id, role=role, content=content))
+    row = await s.get(WebChatRow, chat_id)
+    if row is not None:
+        row.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    await s.commit()
+
+
+async def get_web_messages(s: AsyncSession, chat_id: int, limit: int = 200) -> list[WebMessageRow]:
+    """Последние `limit` сообщений чата, от старых к новым."""
+    res = await s.execute(
+        select(WebMessageRow).where(WebMessageRow.chat_id == chat_id)
+        .order_by(WebMessageRow.id.desc()).limit(max(1, limit))
+    )
+    return list(res.scalars())[::-1]
