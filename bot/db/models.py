@@ -28,12 +28,25 @@ class SettingRow(Base):
     value: Mapped[str] = mapped_column(Text)  # JSON
 
 
+class DialogRow(Base):
+    """Чат (диалог) пользователя: своя история, название и резюме компакции."""
+    __tablename__ = "dialogs"
+    __table_args__ = {"sqlite_autoincrement": True}
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    title: Mapped[str] = mapped_column(Text, default="Новый чат")
+    summary: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class MessageRow(Base):
     """История диалогов. Хранится только текст: картинки не тащим."""
     __tablename__ = "messages"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(BigInteger, index=True)
-    chat_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    chat_id: Mapped[int] = mapped_column(BigInteger, index=True)  # telegram chat_id (legacy)
+    dialog_id: Mapped[int | None] = mapped_column(Integer, index=True, nullable=True)
     role: Mapped[str] = mapped_column(Text)  # "user" | "assistant"
     content: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

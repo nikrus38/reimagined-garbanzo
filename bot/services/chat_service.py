@@ -51,8 +51,8 @@ RETRIABLE_MARKERS = (
     "timeout", "timed out", "connection", "temporarily", "server_error",
 )
 
-# активные генерации по chat_id — для кнопки «Стоп»
-STOP_EVENTS: dict[int, asyncio.Event] = {}
+# активные генерации по (telegram chat_id, dialog_id) — для кнопки «Стоп»
+STOP_EVENTS: dict[tuple[int, int], asyncio.Event] = {}
 
 
 class GenerationStopped(Exception):
@@ -74,16 +74,18 @@ def _footer(model, in_tok: int, out_tok: int, cost: float) -> str:
     return "  ·  ".join(parts)
 
 
-def _regen_kb() -> InlineKeyboardMarkup:
+def _regen_kb(dialog_id: int | None = None) -> InlineKeyboardMarkup:
+    suffix = f":{dialog_id}" if dialog_id is not None else ""
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🔄 Регенерировать", callback_data="rg"),
-         InlineKeyboardButton(text="▶️ Продолжить", callback_data="cont")],
+        [InlineKeyboardButton(text="🔄 Регенерировать", callback_data=f"rg{suffix}"),
+         InlineKeyboardButton(text="▶️ Продолжить", callback_data=f"cont{suffix}")],
     ])
 
 
-def _stop_kb() -> InlineKeyboardMarkup:
+def _stop_kb(dialog_id: int | None = None) -> InlineKeyboardMarkup:
+    suffix = f":{dialog_id}" if dialog_id is not None else ""
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="⏹ Стоп", callback_data="stopgen")],
+        [InlineKeyboardButton(text="⏹ Стоп", callback_data=f"stopgen{suffix}")],
     ])
 
 
@@ -145,7 +147,7 @@ def _build_messages(
     return msgs
 
 
-def _start_thinking(status: Message, prefix: str):
+def _start_thinking(status: Message, prefix: str, dialog_id: int | None = None):
     """Анимация ожидания, пока модель не сказала первого слова."""
     stop = asyncio.Event()
 
@@ -154,7 +156,7 @@ def _start_thinking(status: Message, prefix: str):
         while not stop.is_set():
             with contextlib.suppress(TelegramBadRequest):
                 await status.edit_text(
-                    prefix + THINK_FRAMES[i % len(THINK_FRAMES)], reply_markup=_stop_kb()
+                    prefix + THINK_FRAMES[i % len(THINK_FRAMES)], reply_markup=_stop_kb(dialog_id)
                 )
             i += 1
             with contextlib.suppress(TimeoutError, asyncio.TimeoutError):
@@ -171,7 +173,7 @@ async def _stop_thinking(stop: asyncio.Event, anim: asyncio.Task) -> None:
 
 async def _compact(
     session, uid: int, provider: LLMProvider, api_model: str, model: ModelInfo,
-    chat_id: int, rows, old_summary: str,
+    dialog_id: int, rows, old_summary: str,
 ):
     """Свёртка: всё кроме последних COMPACT_KEEP сообщений -> резюме.
 
@@ -196,11 +198,11 @@ async def _compact(
     if not result.text.strip():
         return rows, old_summary
     summary = result.text.strip()
-    await repo.set_setting(session, uid, "history_summary", summary)
+    await repo.set_dialog_summary(session, uid, dialog_id, summary)
     await repo.add_usage(session, uid, model.slug, result.input_tokens, result.output_tokens,
                          cost_usd(model, result.input_tokens, result.output_tokens))
-    await repo.keep_last_messages(session, chat_id, COMPACT_KEEP)
-    log.info("компакция диалога %s: %d -> %d сообщений", chat_id, len(rows), COMPACT_KEEP)
+    await repo.keep_last_messages(session, dialog_id, COMPACT_KEEP)
+    log.info("компакция диалога %s: %d -> %d сообщений", dialog_id, len(rows), COMPACT_KEEP)
     return rows[-COMPACT_KEEP:], summary
 
 
@@ -219,14 +221,24 @@ async def answer(
     extra_note: str | None = None,
     save_user: bool = True,
     save_label: str | None = None,
+    dialog_id: int | None = None,
 ) -> None:
     """Полный цикл: настройки -> модель -> запрос -> ответ + история + расходы.
 
     save_label — что записать в историю вместо служебного text
     (например, «🔍 извлечение текста с фото» вместо самого промпта).
+    dialog_id — явный чат (кнопки под старыми ответами); иначе активный чат.
     """
     s = await repo.load_settings(session, uid)
     chat_id = message.chat.id
+    if dialog_id is not None:
+        dialog = await repo.get_dialog(session, uid, dialog_id)
+    else:
+        dialog = await repo.ensure_active_dialog(session, uid, chat_id)
+    if dialog is None:
+        await message.answer("Чат не найден. Откройте /chats и выберите другой.")
+        return
+    did = dialog.id
 
     # --- выбор модели ---
     model = catalog.find(s.get("current_model")) or first_usable(catalog.models, providers)
@@ -267,11 +279,11 @@ async def answer(
     limit = 3 if s["auto_route"] else 1
     candidates = _candidates(catalog, providers, model, need, limit=limit)
 
-    # --- история + компакция ---
+    # --- история + компакция (только активного диалога) ---
     history_rows = (
-        await repo.get_history(session, chat_id, s["history_limit"]) if s["memory"] else []
+        await repo.get_history(session, did, s["history_limit"]) if s["memory"] else []
     )
-    summary = s.get("history_summary") or ""
+    summary = dialog.summary or ""
     first_route = route(candidates[0].slug, providers) if candidates else None
     if (
         s["memory"] and len(history_rows) >= s["history_limit"]
@@ -279,7 +291,7 @@ async def answer(
     ):
         history_rows, summary = await _compact(
             session, uid, first_route[0], first_route[1], candidates[0],
-            chat_id, history_rows, summary,
+            did, history_rows, summary,
         )
 
     # --- сборка контекста ---
@@ -291,12 +303,12 @@ async def answer(
 
     # --- генерация (анимация + кнопка «Стоп») ---
     prefix = f"{extra_note} " if extra_note else ""
-    status = await message.answer(prefix + THINK_FRAMES[3], reply_markup=_stop_kb())
+    status = await message.answer(prefix + THINK_FRAMES[3], reply_markup=_stop_kb(did))
     stop_gen = asyncio.Event()
-    STOP_EVENTS[chat_id] = stop_gen
-    # shortcut: при двух одновременных генерациях в одном чате кнопка «Стоп»
-    # отменяет последнюю; для личного бота не усложняем.
-    stop_anim, anim = _start_thinking(status, prefix)
+    stop_key = (chat_id, did)
+    STOP_EVENTS[stop_key] = stop_gen
+    # две генерации в одном диалоге: кнопка «Стоп» отменяет последнюю
+    stop_anim, anim = _start_thinking(status, prefix, did)
 
     buf = ""
     in_tok = out_tok = 0
@@ -329,7 +341,7 @@ async def answer(
                     while True:  # цикл инструмента: модель зовёт web_search
                         if want_stream:
                             part_buf, call_in, call_out, tcs = await _stream(
-                                status, provider, req, stop_anim, anim, stop_gen
+                                status, provider, req, stop_anim, anim, stop_gen, did
                             )
                             # с tool-call'ом buf — преамбула, ответ придёт следующим вызовом
                             buf = (buf if tcs else "") + part_buf
@@ -352,7 +364,7 @@ async def answer(
                             await _stop_thinking(stop_anim, anim)
                             with contextlib.suppress(TelegramBadRequest):
                                 await status.edit_text(
-                                    f"🔗 Открываю: {url[:60]}…", reply_markup=_stop_kb()
+                                    f"🔗 Открываю: {url[:60]}…", reply_markup=_stop_kb(did)
                                 )
                             try:
                                 content = await fetch_page(url, limit=40_000)
@@ -371,7 +383,7 @@ async def answer(
                             await _stop_thinking(stop_anim, anim)
                             with contextlib.suppress(TelegramBadRequest):
                                 await status.edit_text(
-                                    f"🔍 Ищу: {query[:60]}…", reply_markup=_stop_kb()
+                                    f"🔍 Ищу: {query[:60]}…", reply_markup=_stop_kb(did)
                                 )
                             try:
                                 results = await web_search(cfg, query, 5, owner=uid == cfg.owner_id)
@@ -404,7 +416,7 @@ async def answer(
                         log.warning("временная ошибка (%s), повтор через %ss",
                                     e.__class__.__name__, RETRY_PAUSE_S)
                         with contextlib.suppress(TelegramBadRequest):
-                            await status.edit_text("⏳ Повторяю…", reply_markup=_stop_kb())
+                            await status.edit_text("⏳ Повторяю…", reply_markup=_stop_kb(did))
                         await asyncio.sleep(RETRY_PAUSE_S)
                         continue
                     tried.append(cand.name)
@@ -429,8 +441,8 @@ async def answer(
         return
     finally:
         # снимаем только СВОЙ event, чтобы не стереть более новую генерацию
-        if STOP_EVENTS.get(chat_id) is stop_gen:
-            STOP_EVENTS.pop(chat_id, None)
+        if STOP_EVENTS.get(stop_key) is stop_gen:
+            STOP_EVENTS.pop(stop_key, None)
 
     await _stop_thinking(stop_anim, anim)
 
@@ -442,9 +454,17 @@ async def answer(
     # --- расходы и история (context_extra не сохраняем) ---
     cost = cost_usd(model, in_tok, out_tok)
     await repo.add_usage(session, uid, model.slug, in_tok, out_tok, cost)
-    if save_user:
-        await repo.add_message(session, uid, chat_id, "user", save_label or (text + (" [фото]" if image_b64 else "")))
-    await repo.add_message(session, uid, chat_id, "assistant", buf)
+    alive = await repo.get_dialog(session, uid, did) is not None
+    if alive:
+        if save_user:
+            await repo.add_message(
+                session, uid, did, "user",
+                save_label or (text + (" [фото]" if image_b64 else "")),
+                chat_id=chat_id,
+            )
+        await repo.add_message(session, uid, did, "assistant", buf, chat_id=chat_id)
+        if save_user:
+            await repo.auto_title_dialog(session, uid, did, save_label or text)
 
     # --- финальный ответ (MarkdownV2 с fallback на plain) ---
     full = buf + ("\n\n" + _footer(model, in_tok, out_tok, cost) if in_tok or out_tok else "")
@@ -452,14 +472,14 @@ async def answer(
     if want_stream:
         # статус «превращается» в ответ ИИ
         try:
-            await send_long(status, full, parse_mode=parse_mode, reply_markup=_regen_kb())
+            await send_long(status, full, parse_mode=parse_mode, reply_markup=_regen_kb(did))
         except TelegramBadRequest:
             pass  # например, юзер удалил статус-сообщение
     else:
         # «думает» удаляется — ответ приходит новым сообщением
         with contextlib.suppress(TelegramBadRequest):
             await status.delete()
-        await send_long(None, full, parse_mode=parse_mode, reply_markup=_regen_kb(),
+        await send_long(None, full, parse_mode=parse_mode, reply_markup=_regen_kb(did),
                         bot=message.bot, chat_id=chat_id)
 
     # --- по желанию: тот же ответ картинкой/PDF (без нейросети) ---
@@ -488,7 +508,7 @@ async def _send_answer_image(message: Message, text: str, fmt: str, light: bool)
 
 async def _stream(
     status: Message, provider, req, stop_anim: asyncio.Event, anim: asyncio.Task,
-    stop_gen: asyncio.Event,
+    stop_gen: asyncio.Event, dialog_id: int | None = None,
 ):
     buf = ""
     in_tok = out_tok = 0
@@ -506,7 +526,7 @@ async def _stream(
             now = time.monotonic()
             if now - last_edit >= 2.0 and buf:
                 try:
-                    await status.edit_text(buf[:TELEGRAM_LIMIT], reply_markup=_stop_kb())
+                    await status.edit_text(buf[:TELEGRAM_LIMIT], reply_markup=_stop_kb(dialog_id))
                 except TelegramBadRequest:
                     pass  # «message is not modified» и прочее — не критично
                 last_edit = now

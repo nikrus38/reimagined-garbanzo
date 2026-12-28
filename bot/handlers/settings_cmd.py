@@ -96,7 +96,7 @@ def _main_kb() -> InlineKeyboardMarkup:
         [_b("⚙️ Функции", "pnl:funcs"), _b("🎛 Параметры", "pnl:params")],
         [_b("🎭 Стиль", "pnl:style"), _b("🧠 Факты", "pnl:facts")],
         [_b("📊 Расходы", "pnl:usage"), _b("🧹 Очистить память", "pnl:clear")],
-        [_b("✖ Закрыть", "pnl:close")],
+        [_b("💬 Мои чаты", "dlg:list"), _b("✖ Закрыть", "pnl:close")],
     ])
 
 
@@ -612,9 +612,12 @@ async def cb_balance_view(cb: CallbackQuery, session: AsyncSession, catalog: Cat
 @router.callback_query(F.data == "pnl:clear")
 async def cb_clear(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStore,
                    providers: dict, uid: int):
+    title = ""
     if cb.message:
-        await repo.clear_history(session, cb.message.chat.id)
-    await cb.answer("🧹 Память диалога очищена")
+        dialog = await repo.ensure_active_dialog(session, uid, cb.message.chat.id)
+        title = dialog.title
+        await repo.clear_dialog(session, uid, dialog.id)
+    await cb.answer(f"🧹 Память чата «{title}» очищена" if title else "🧹 Память диалога очищена")
     await _edit_main(cb, session, uid, catalog, providers)
 
 

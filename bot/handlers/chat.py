@@ -62,29 +62,56 @@ async def on_voice(message: Message, bot: Bot, session: AsyncSession, catalog: C
     )
 
 
-@router.callback_query(F.data == "stopgen")
-async def cb_stopgen(cb: CallbackQuery):
-    """⏹ Стоп: отменяет текущую генерацию в этом чате."""
+async def _resolve_cb_dialog(cb: CallbackQuery, session: AsyncSession, uid: int, raw_id: str | None):
+    """Диалог из callback_data (`rg:<id>`); старые кнопки без id -> активный чат."""
     chat_id = cb.message.chat.id if cb.message else None
-    ev = chat_service.STOP_EVENTS.get(chat_id) if chat_id else None
-    if ev is not None:
-        ev.set()
+    if raw_id:
+        try:
+            did = int(raw_id)
+        except ValueError:
+            return None
+        return await repo.get_dialog(session, uid, did)
+    if chat_id is None:
+        return None
+    return await repo.ensure_active_dialog(session, uid, chat_id)
+
+
+@router.callback_query(F.data.startswith("stopgen"))
+async def cb_stopgen(cb: CallbackQuery):
+    """⏹ Стоп: отменяет генерацию в диалоге из callback (или все в этом чате)."""
+    chat_id = cb.message.chat.id if cb.message else None
+    raw = (cb.data or "").partition(":")[2]
+    events = []
+    if chat_id is not None:
+        if raw.isdigit():
+            ev = chat_service.STOP_EVENTS.get((chat_id, int(raw)))
+            if ev is not None:
+                events.append(ev)
+        else:  # старые кнопки без id
+            events = [ev for (cid, _), ev in chat_service.STOP_EVENTS.items() if cid == chat_id]
+    if any(not ev.is_set() for ev in events):
+        for ev in events:
+            ev.set()
         await cb.answer("⏹ Останавливаю…")
     else:
         await cb.answer("Уже отвечено")
 
 
-@router.callback_query(F.data == "rg")
+@router.callback_query(F.data.startswith("rg"))
 async def on_regenerate(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStore,
                         providers: dict, cfg: Settings, uid: int):
+    raw = (cb.data or "").partition(":")[2] or None
+    dialog = await _resolve_cb_dialog(cb, session, uid, raw)
+    if dialog is None:
+        await cb.answer("Чат не найден — откройте /chats", show_alert=True)
+        return
     await cb.answer()
     if not cb.message:
         return
-    chat_id = cb.message.chat.id
-    await repo.pop_last_reply(session, chat_id)
+    await repo.pop_last_reply(session, dialog.id)
     # удаляем и user-ряд: его текст вернётся текущим сообщением,
     # иначе модель увидела бы его дважды (из истории + как новое)
-    user_row = await repo.pop_last_user(session, chat_id)
+    user_row = await repo.pop_last_user(session, dialog.id)
     if not user_row:
         await cb.message.answer("Контекст потерян — просто напишите сообщение заново.")
         return
@@ -92,20 +119,26 @@ async def on_regenerate(cb: CallbackQuery, session: AsyncSession, catalog: Catal
     await chat_service.answer(
         cb.message, uid=uid, text=user_row.content.removesuffix(" [фото]"),
         cfg=cfg, catalog=catalog, providers=providers, session=session,
+        dialog_id=dialog.id,
     )
 
 
-@router.callback_query(F.data == "cont")
+@router.callback_query(F.data.startswith("cont"))
 async def on_continue(cb: CallbackQuery, session: AsyncSession, catalog: CatalogStore,
                       providers: dict, cfg: Settings, uid: int):
-    """▶️ Продолжить: модель видит историю и дописывает ответ."""
+    """▶️ Продолжить: модель видит историю диалога и дописывает ответ."""
+    raw = (cb.data or "").partition(":")[2] or None
+    dialog = await _resolve_cb_dialog(cb, session, uid, raw)
+    if dialog is None:
+        await cb.answer("Чат не найден — откройте /chats", show_alert=True)
+        return
     await cb.answer()
     if not cb.message:
         return
     await chat_service.answer(
         cb.message, uid=uid, text="Продолжи с того места, где остановился.",
         cfg=cfg, catalog=catalog, providers=providers, session=session,
-        save_label="▶️ продолжение ответа",
+        save_label="▶️ продолжение ответа", dialog_id=dialog.id,
     )
 
 

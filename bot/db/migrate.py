@@ -5,6 +5,7 @@
 Миграция привязывает всё существующее к владельцу и переносит ключи
 в отдельную таблицу. Запускается на старте, идемпотентна.
 """
+import json
 import logging
 
 from sqlalchemy import text
@@ -84,3 +85,66 @@ def _migrate_sync(sync_conn, owner_id: int) -> None:
                 f"UPDATE {table} SET user_id = :u WHERE user_id IS NULL"
             ), {"u": owner_id})
             sync_conn.execute(text(f"CREATE INDEX IF NOT EXISTS ix_{table}_user ON {table} (user_id)"))
+
+    # 5. диалоги: сообщения -> dialog_id, старое резюме -> dialogs.summary
+    _migrate_dialogs_sync(sync_conn, owner_id)
+
+
+def _migrate_dialogs_sync(sync_conn, owner_id: int) -> None:
+    """Идемпотентно раскладывает старую однопоточную историю по диалогам."""
+    has_messages = sync_conn.execute(text(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages'"
+    )).fetchone()
+    if not has_messages:
+        return
+    cols = _columns(sync_conn, "messages")
+    if "dialog_id" not in cols:
+        log.info("миграция: messages += dialog_id")
+        sync_conn.execute(text("ALTER TABLE messages ADD COLUMN dialog_id INTEGER"))
+    sync_conn.execute(text(
+        "CREATE INDEX IF NOT EXISTS ix_messages_dialog_id ON messages (dialog_id)"
+    ))
+
+    legacy = sync_conn.execute(text(
+        "SELECT DISTINCT user_id, chat_id FROM messages "
+        "WHERE dialog_id IS NULL ORDER BY user_id, chat_id"
+    )).fetchall()
+    for raw_uid, chat_id in legacy:
+        uid = raw_uid if raw_uid is not None else owner_id
+        # старое резюме было одно на пользователя — переносим его в первый диалог
+        hs = sync_conn.execute(text(
+            "SELECT value FROM settings WHERE user_id=:u AND key='history_summary'"
+        ), {"u": uid}).fetchone()
+        summary = ""
+        if hs and hs[0]:
+            try:
+                value = json.loads(hs[0])
+            except (ValueError, TypeError):
+                value = hs[0]
+            if isinstance(value, str):
+                summary = value
+        res = sync_conn.execute(text(
+            "INSERT INTO dialogs (user_id, title, summary, created_at, updated_at) "
+            "VALUES (:u, :t, :s, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+        ), {"u": uid, "t": "Основной", "s": summary})
+        dialog_id = res.lastrowid
+        sync_conn.execute(text(
+            "UPDATE messages SET dialog_id=:d "
+            "WHERE dialog_id IS NULL AND user_id=:u AND chat_id=:c"
+        ), {"d": dialog_id, "u": uid, "c": chat_id})
+        if hs:
+            sync_conn.execute(text(
+                "DELETE FROM settings WHERE user_id=:u AND key='history_summary'"
+            ), {"u": uid})
+        active_key = f"active_dialog:{chat_id}"
+        exists = sync_conn.execute(text(
+            "SELECT 1 FROM settings WHERE user_id=:u AND key=:k"
+        ), {"u": uid, "k": active_key}).fetchone()
+        if not exists:
+            sync_conn.execute(text(
+                "INSERT OR REPLACE INTO settings (user_id, key, value) VALUES (:u, :k, :v)"
+            ), {"u": uid, "k": active_key, "v": json.dumps(dialog_id)})
+        log.info("миграция: %d старых сообщений -> диалог %s (user %s)",
+                 sync_conn.execute(text(
+                     "SELECT COUNT(*) FROM messages WHERE dialog_id=:d"
+                 ), {"d": dialog_id}).scalar(), dialog_id, uid)
