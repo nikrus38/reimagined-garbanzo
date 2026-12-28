@@ -426,79 +426,138 @@ PAGE = r"""<!doctype html>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 :root{
-  --bg:#15171C;--card:#1E2128;--line:#2A2E36;--inb:#5E6572;
-  --tx:#E9ECF2;--tx2:#A6ADBA;--acc:#F5A86E;--acc-tx:#15171C;
-  --ok:#5BB98C;--bad:#F08484;--on-t:#6B4A2F;--on-h:#F5A86E;--off-t:#32363F;--off-h:#A6ADBA;
+  --bg:#0F1115;--surface:#171A20;--surface2:#1E222B;--inset:#0B0D11;
+  --line:rgba(255,255,255,.065);--line2:rgba(255,255,255,.12);
+  --tx:#ECEFF5;--tx2:#9AA3B2;--tx3:#6C7484;
+  --acc:#F0A36B;--acc-tx:#1A130C;--acc-soft:rgba(240,163,107,.14);
+  --ok:#57B98A;--bad:#F07E7E;
+  --trk-off:#262B35;--thumb-off:#8A93A3;
+  color-scheme:dark;
 }
 html[data-theme="light"]{
-  --bg:#FAF9F6;--card:#FFFFFF;--line:#E7E4DE;--inb:#8A877F;
-  --tx:#2B2F36;--tx2:#5C6470;--acc:#A85A28;--acc-tx:#FFFFFF;
-  --ok:#1E7A4C;--bad:#C23A3A;--on-t:#C97E45;--on-h:#FFFFFF;--off-t:#D8D4CC;--off-h:#FFFFFF;
+  --bg:#F7F6F2;--surface:#FFFFFF;--surface2:#F0EEE8;--inset:#F3F1EB;
+  --line:rgba(35,30,20,.09);--line2:rgba(35,30,20,.16);
+  --tx:#20242B;--tx2:#5E6672;--tx3:#8C929C;
+  --acc:#A85A28;--acc-tx:#FFFFFF;--acc-soft:rgba(168,90,40,.10);
+  --ok:#1E7A4C;--bad:#C23A3A;
+  --trk-off:#D8D4CB;--thumb-off:#FFFFFF;
+  color-scheme:light;
 }
 *{box-sizing:border-box;margin:0;padding:0}
-body{font:15px/1.5 -apple-system,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--tx);
-  min-height:100vh;padding:0 0 72px;-webkit-tap-highlight-color:transparent}
-header{position:sticky;top:0;z-index:5;background:var(--bg);padding:14px 16px 10px;
-  display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line)}
-header h1{font-size:17px;font-weight:650}
-.tbtn{background:var(--card);border:1px solid var(--line);color:var(--tx2);border-radius:10px;
-  padding:6px 10px;font-size:13px;cursor:pointer}
-nav{position:fixed;bottom:0;left:0;right:0;z-index:6;background:var(--card);
-  border-top:1px solid var(--line);display:flex;overflow-x:auto;padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
-nav button{flex:1 0 20%;background:none;border:0;color:var(--tx2);font-size:10.5px;
-  padding:7px 2px;border-radius:10px;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:3px}
-nav button .ic{font-size:19px;line-height:1}
+html{-webkit-text-size-adjust:100%}
+body{font:15px/1.45 -apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,system-ui,sans-serif;
+  background:var(--bg);color:var(--tx);min-height:100dvh;
+  -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;
+  padding-bottom:calc(78px + env(safe-area-inset-bottom))}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer;-webkit-tap-highlight-color:transparent}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+svg{display:block;flex:0 0 auto}
+.top{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;
+  padding:12px 16px 8px;background:var(--bg);
+  background:color-mix(in srgb,var(--bg) 86%,transparent);
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+.top h1{font-size:19px;font-weight:650;letter-spacing:-.01em;text-wrap:balance}
+.iconbtn{width:40px;height:40px;display:grid;place-items:center;border:0;background:transparent;
+  color:var(--tx2);border-radius:12px;flex:0 0 auto}
+.iconbtn:active{background:var(--surface2);color:var(--tx)}
+main{max-width:600px;margin:0 auto;padding:4px 16px 16px}
+.sec{margin-bottom:22px}
+.sec-h{display:flex;align-items:baseline;justify-content:space-between;margin:0 4px 8px}
+.sec-h h2{font-size:13px;font-weight:550;color:var(--tx2)}
+.sec-h .meta{font-size:12px;color:var(--tx3);font-variant-numeric:tabular-nums}
+.grp{background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.row{display:flex;align-items:center;gap:12px;padding:11px 14px;min-height:54px;position:relative;text-wrap:pretty}
+.row+.row::before{content:"";position:absolute;left:14px;right:0;top:0;height:1px;background:var(--line)}
+.mrow{display:flex;align-items:center;gap:12px;padding:11px 14px;position:relative;cursor:pointer}
+.mrow+.mrow::before{content:"";position:absolute;left:14px;right:0;top:0;height:1px;background:var(--line)}
+.mrow:active{background:var(--surface2)}
+.rb{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.rt{font-size:15px;line-height:1.32;overflow-wrap:anywhere}
+.rs{font-size:12.5px;color:var(--tx2);line-height:1.38;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.tile{flex:0 0 auto;width:30px;height:30px;border-radius:9px;background:var(--surface2);
+  display:grid;place-items:center;color:var(--tx2)}
+.tile.txt{font-size:11.5px;font-weight:700;letter-spacing:.02em}
+.sw{flex:0 0 auto;width:46px;height:28px;border-radius:99px;background:var(--trk-off);
+  border:1px solid transparent;position:relative;padding:0;transition:background-color .18s ease}
+html[data-theme="light"] .sw{border-color:var(--line2)}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;
+  background:var(--thumb-off);transition:transform .18s cubic-bezier(.3,.7,.4,1),background-color .18s ease}
+.sw.on{background:var(--acc);border-color:transparent}
+.sw.on::after{transform:translateX(18px);background:var(--acc-tx)}
+.act{display:flex;width:100%;align-items:center;justify-content:center;gap:8px;min-height:46px;
+  background:var(--acc);color:var(--acc-tx);border:0;border-radius:12px;font-size:15px;font-weight:600;
+  transition:transform .12s ease,opacity .12s ease}
+.act:active{transform:scale(.985);opacity:.9}
+.ghost{display:inline-flex;align-items:center;gap:6px;min-height:38px;padding:0 12px;border-radius:10px;
+  background:var(--surface2);border:1px solid var(--line);color:var(--tx);font-size:13.5px;font-weight:500;flex:0 0 auto}
+.ghost:active{opacity:.8}
+.ghost.danger{color:var(--bad)}
+.lnk{background:none;border:0;color:var(--acc);font-size:13.5px;font-weight:550;padding:6px 2px;flex:0 0 auto}
+.inp{width:100%;background:var(--inset);border:1px solid var(--line2);border-radius:11px;
+  color:var(--tx);padding:11px 12px;display:block}
+.inp::placeholder{color:var(--tx3)}
+.inp:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px var(--acc-soft)}
+textarea.inp{min-height:92px;resize:vertical;line-height:1.5}
+select.inp{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--tx2) 50%),linear-gradient(135deg,var(--tx2) 50%,transparent 50%);
+  background-position:calc(100% - 18px) 50%,calc(100% - 13px) 50%;background-size:5px 5px,5px 5px;background-repeat:no-repeat;padding-right:34px}
+.stack{display:flex;flex-direction:column;gap:8px}
+.pad{padding:12px 14px 14px}
+.hint{color:var(--tx2);font-size:12.5px;line-height:1.45;text-wrap:pretty}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{min-height:36px;padding:0 13px;border-radius:99px;border:1px solid var(--line2);
+  background:transparent;color:var(--tx2);font-size:13.5px;transition:background-color .15s,color .15s,border-color .15s}
+.chip.on{background:var(--acc-soft);border-color:var(--acc);color:var(--acc);font-weight:600}
+.cmpgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:8px}
+.cmpcard{background:var(--surface);border:1px solid var(--acc);border-radius:12px;padding:10px;
+  display:flex;flex-direction:column;gap:3px;text-align:left;cursor:pointer}
+.cmpname{font-size:13px;font-weight:600;line-height:1.25;overflow-wrap:anywhere}
+.check{flex:0 0 auto;width:28px;height:28px;border-radius:9px;border:1.5px solid var(--line2);
+  display:grid;place-items:center;background:transparent;color:var(--acc);padding:0}
+.check.on{background:var(--acc-soft);border-color:var(--acc)}
+.cur-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--ok);
+  margin-right:7px;vertical-align:1px}
+.tag{font-size:11.5px;color:var(--ok);font-weight:600;flex:0 0 auto}
+.empty{padding:22px 14px;text-align:center;color:var(--tx2);font-size:13.5px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;font-variant-numeric:tabular-nums}
+.dot{flex:0 0 auto;width:8px;height:8px;border-radius:50%;background:var(--ok)}
+.dot.off{background:var(--tx3)}
+.invs{display:flex;flex-wrap:wrap;gap:8px}
+.inv{display:inline-flex;align-items:center;gap:8px;padding:9px 12px;border-radius:10px;
+  border:1px dashed var(--line2);background:var(--surface2);color:var(--acc);
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:15px;font-weight:700;letter-spacing:.14em}
+.inv:active{opacity:.75}
+.prose{white-space:pre-line;font-size:14px;line-height:1.65;font-variant-numeric:tabular-nums;color:var(--tx)}
+.toast{position:fixed;left:50%;bottom:calc(86px + env(safe-area-inset-bottom));
+  transform:translate(-50%,6px);z-index:9;background:var(--surface2);border:1px solid var(--line2);
+  color:var(--tx);padding:9px 14px;border-radius:12px;font-size:13.5px;opacity:0;pointer-events:none;
+  transition:opacity .18s ease,transform .18s ease;max-width:calc(100% - 32px);text-align:center}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+nav{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;justify-content:space-around;gap:2px;
+  padding:6px 8px calc(6px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line)}
+nav button{flex:1 1 0;min-width:0;background:none;border:0;color:var(--tx3);display:flex;flex-direction:column;
+  align-items:center;gap:3px;padding:6px 2px 4px;font-size:10.5px;font-weight:500;border-radius:10px;
+  transition:color .15s ease;white-space:nowrap}
 nav button.cur{color:var(--acc)}
-main{max-width:680px;margin:0 auto;padding:14px 16px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:14px}
-.card h2{font-size:13.5px;color:var(--tx2);font-weight:600;margin-bottom:10px}
-.hint{color:var(--tx2);font-size:13px}
-.row{display:flex;justify-content:space-between;align-items:center;padding:11px 0;border-bottom:1px solid var(--line);gap:10px}
-.row:last-child{border-bottom:0}
-.sw{flex:0 0 auto;width:46px;height:27px;border-radius:99px;border:1px solid var(--inb);
-  background:var(--off-t);position:relative;cursor:pointer;transition:background .18s}
-.sw i{position:absolute;top:2.5px;left:3px;width:19px;height:19px;border-radius:50%;
-  background:var(--off-h);transition:left .18s}
-.sw.on{background:var(--on-t);border-color:var(--on-t)}
-.sw.on i{left:22px;background:var(--on-h)}
-button.act{background:var(--acc);color:var(--acc-tx);border:0;border-radius:12px;
-  padding:11px 16px;font-size:14px;font-weight:600;cursor:pointer;width:100%}
-button.act:active{opacity:.85}
-button.ghost{background:none;border:1px solid var(--line);color:var(--tx2);border-radius:12px;
-  padding:10px 14px;font-size:13.5px;cursor:pointer}
-textarea,input[type=text],input[type=url],input[type=password]{width:100%;background:var(--bg);
-  border:1px solid var(--inb);border-radius:12px;color:var(--tx);padding:11px 12px;font:inherit;margin:6px 0}
-textarea{min-height:88px;resize:vertical}
-.chip{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:5px 12px;
-  margin:3px 4px 3px 0;font-size:13px;cursor:pointer;color:var(--tx);background:var(--bg)}
-.chip.on{border-color:var(--acc);color:var(--acc)}
-.mrow{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
-.mrow:last-child{border-bottom:0}
-.badge{font-size:11.5px}
-.price{color:var(--tx2);font-size:12px}
-.cmpbox{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.cmpbox .mrow{border:1.5px solid var(--acc);border-radius:12px;padding:10px;margin:0}
-.del{background:none;border:0;color:var(--bad);cursor:pointer;font-size:13px}
-.inv{font-family:ui-monospace,monospace;font-size:16px;letter-spacing:2px;color:var(--acc);font-weight:700}
-.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:88px;z-index:9;
-  background:var(--tx);color:var(--bg);padding:9px 16px;border-radius:99px;font-size:13.5px;
-  opacity:0;transition:opacity .2s;pointer-events:none;max-width:92%}
-.toast.show{opacity:1}
-#wizard{position:fixed;inset:0;z-index:20;background:var(--bg);display:none;
-  flex-direction:column;justify-content:center;padding:24px;max-width:520px;margin:0 auto}
-#wizard .step{font-size:12.5px;color:var(--acc);font-weight:700;margin-bottom:6px}
-#wizard h3{font-size:19px;margin-bottom:8px}
-#wizard .hint{margin-bottom:14px}
-.empty{padding:26px 8px;text-align:center;color:var(--tx2)}
+#wizard{position:fixed;inset:0;z-index:20;background:var(--bg);display:none;flex-direction:column;
+  padding:28px 20px calc(20px + env(safe-area-inset-bottom));max-width:560px;margin:0 auto;overflow:auto}
+.wdots{display:flex;gap:6px;margin-bottom:18px}
+.wdots i{height:4px;width:22px;border-radius:99px;background:var(--surface2);transition:background-color .2s}
+.wdots i.on{background:var(--acc)}
+#wizard .wstep{font-size:12.5px;color:var(--tx2);margin-bottom:4px}
+#wizard h3{font-size:22px;font-weight:650;letter-spacing:-.01em;margin-bottom:8px;text-wrap:balance}
+#wizard .hint{margin-bottom:16px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:0s!important;animation-duration:0s!important}}
 </style></head><body>
 
-<header>
-  <h1>🤖 Панель</h1>
-  <div class="tools"><button class="tbtn" id="themeBtn" onclick="flipTheme()">🌙</button></div>
+<header class="top">
+  <h1 id="ttl">Панель</h1>
+  <button class="iconbtn" id="themeBtn" onclick="flipTheme()" aria-label="Сменить тему"></button>
 </header>
 
 <div id="wizard">
-  <div class="step" id="wStep">Шаг 1 из 3</div>
+  <div class="wdots" id="wdots"></div>
+  <div class="wstep" id="wStep">Шаг 1 из 3</div>
   <h3 id="wTitle"></h3>
   <div class="hint" id="wHint"></div>
   <div id="wBody"></div>
@@ -519,14 +578,45 @@ textarea{min-height:88px;resize:vertical}
 <script>
 const wa = window.Telegram.WebApp; wa.ready(); wa.expand();
 const $ = id => document.getElementById(id);
-// XSS fix: экранируем ВСЁ, включая JS-строковые кавычки (находитка 4)
+// XSS fix: экранируем всё, включая JS-строковые кавычки
 const esc = s => String(s==null?'':s).replace(/[&<>"'\`\\]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','`':'&#96;','\\':'&#92;'}[c]));
+const IC = {
+  user:'<circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 5-6 8-6s6.5 2 8 6"/>',
+  sliders:'<path d="M3 6h6M15 6h6M3 12h11M20 12h1M3 18h3M11 18h10"/><circle cx="12" cy="6" r="2.4"/><circle cx="17.5" cy="12" r="2.4"/><circle cx="8.5" cy="18" r="2.4"/>',
+  key:'<path d="M21 2l-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/><path d="M15.5 7.5l3 3L22 7l-3-3"/>',
+  cpu:'<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
+  wallet:'<path d="M3 7a2 2 0 0 1 2-2h12"/><rect x="3" y="7" width="18" height="13" rx="2.5"/><circle cx="16.5" cy="13.5" r="1" fill="currentColor" stroke="none"/>',
+  users:'<circle cx="9" cy="8" r="3.5"/><path d="M2 20c1-3.5 3.5-5.5 7-5.5s6 2 7 5.5"/><path d="M16 5.2a3.5 3.5 0 0 1 0 6.6M19 20c-.5-3-2-4.6-4-5.4"/>',
+  moon:'<path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a6.8 6.8 0 0 0 11 11Z"/>',
+  sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  eye:'<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/>',
+  mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6"/>',
+  image:'<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5-9 9"/>',
+  bolt:'<path d="M13 2L4.5 13.5H11L10 22l8.5-11.5H12L13 2Z"/>',
+  type:'<path d="M5 6V4h14v2M12 4v16M8 20h8"/>',
+  book:'<path d="M4 5a2 2 0 0 1 2-2h13v18H6a2 2 0 0 1-2-2V5Z"/><path d="M8 3v18"/>',
+  shuffle:'<path d="M3 7h4l10 10h4M17 13l4 4-4 4M3 17h4l3-3M14 10l3-3h4M17 3l4 4-4 4"/>',
+  globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',
+  check:'<path d="M4.5 12.5l5 5 10-11"/>',
+  trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>',
+  copy:'<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  link:'<path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/>',
+};
+const ico = (n,s=20) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n]||''}</svg>`;
+
 let S = null, tab = 'profile', compare = new Set(), myTheme = '';
 
 const TABS = [
-  ['profile','🧑','Профиль'], ['funcs','⚙️','Функции'], ['keys','🔑','Ключи'],
-  ['models','🧠','Модели'], ['balance','💰','Баланс'], ['users','👥','Люди'],
+  ['profile','user','Профиль'], ['funcs','sliders','Функции'], ['keys','key','Ключи'],
+  ['models','cpu','Модели'], ['balance','wallet','Баланс'], ['users','users','Люди'],
 ];
+
+// capability emoji -> words (no emoji in UI)
+const CAPW = {'👁':'фото','🔍':'ocr','🎨':'картинки','🎙':'аудио','🔊':'озвучка','🔧':'инструменты','🧠':'рассуждения','⚡':'стрим','💬':'текст'};
+function caps(b){ const out=[]; for(const ch of String(b||'')) if(CAPW[ch]) out.push(CAPW[ch]); return out.join(' · '); }
+function numCtx(c){ if(!c) return '—'; return c>=1000 ? Math.round(c/1000)+'k' : String(c); }
+function fmtPrice(m){ return (m.in||m.out) ? `$${(+m.in).toFixed(2)} / $${(+m.out).toFixed(2)}` : 'бесплатно'; }
 
 function toast(t){ const el=$('toast'); el.textContent=t; el.classList.add('show');
   clearTimeout(el._t); el._t=setTimeout(()=>el.classList.remove('show'), 2400); }
@@ -540,8 +630,9 @@ async function api(path, body){
 }
 function applyTheme(){
   const tg = wa.colorScheme === 'light' ? 'light' : 'dark';
-  document.documentElement.dataset.theme = myTheme || tg;
-  $('themeBtn').textContent = (myTheme || tg) === 'dark' ? '🌙' : '☀️';
+  const cur = myTheme || tg;
+  document.documentElement.dataset.theme = cur;
+  $('themeBtn').innerHTML = ico(cur === 'dark' ? 'sun' : 'moon', 20);
 }
 async function flipTheme(){
   const tg = wa.colorScheme === 'light' ? 'light' : 'dark';
@@ -552,9 +643,11 @@ async function save(path, body){ try{ await api('/api/'+path, body); }catch(e){ 
 
 function nav(){
   const isOwner = S && S.is_owner;
-  $('nav').innerHTML = TABS.filter(t => t[0]!=='users' || isOwner)
-    .map(([id,ic,ti]) => `<button data-t="${id}" class="${id===tab?'cur':''}" onclick="go('${id}')">
-      <span class="ic">${ic}</span>${ti}</button>`).join('');
+  const items = TABS.filter(t => t[0]!=='users' || isOwner);
+  $('nav').innerHTML = items.map(([id,ic,ti]) =>
+    `<button data-t="${id}" class="${id===tab?'cur':''}"${id===tab?' aria-current="page"':''} onclick="go('${id}')">${ico(ic,22)}<span>${ti}</span></button>`).join('');
+  const cur = items.find(t => t[0]===tab);
+  if(cur) $('ttl').textContent = cur[2];
 }
 function go(id){ tab=id; nav(); render(); window.scrollTo({top:0}); }
 function render(){
@@ -566,26 +659,37 @@ function render(){
 // ---------- Профиль ----------
 function rProfile(){
   const p = S.profile;
-  const styles = Object.entries(p.styles).map(([n,pr]) =>
-    `<span class="chip ${n===p.style_name?'on':''}" onclick="setStyle('${esc(n)}')">${esc(n)}</span>`).join('');
-  const facts = p.facts.map((f,i)=>`<div class="row"><span>${esc(f)}</span>
-    <button class="del" onclick="delFact(${i})">убрать</button></div>`).join('')
-    || `<div class="empty">Пока пусто — расскажите о себе: бот будет учитывать это всегда.</div>`;
+  const styles = Object.entries(p.styles).map(([n]) =>
+    `<button class="chip ${n===p.style_name?'on':''}" onclick="setStyle('${esc(n)}')">${esc(n)}</button>`).join('');
+  const facts = p.facts.map((f,i)=>`<div class="row">
+    <div class="rb"><div class="rt">${esc(f)}</div></div>
+    <button class="iconbtn" aria-label="Удалить факт" onclick="delFact(${i})">${ico('trash',17)}</button></div>`).join('');
   $('tab-profile').innerHTML = `
-    <div class="card"><h2>Стиль общения (системный промпт)</h2>
-      ${styles}
-      <textarea id="sysPr" placeholder="Как ИИ должен с вами разговаривать?">${esc(p.system_prompt)}</textarea>
-      <button class="act" onclick="savePrompt()">Сохранить промпт</button>
-    </div>
-    <div class="card"><h2>🧠 Что обо мне помнить</h2>${facts}
-      <textarea id="factIn" placeholder="Например: живу в Хельсинки, люблю короткие ответы"></textarea>
-      <button class="act" onclick="addFact()">Запомнить</button>
-    </div>
-    <div class="card"><h2>💵 Мой месячный бюджет, $</h2>
-      <input type="text" id="bud" value="${S.params.budget||''}" placeholder="0 = без лимита">
-      <button class="act" onclick="saveBudget()">Сохранить</button>
-      <div class="hint">Бот остановится, когда лимит исчерпан.</div>
-    </div>`;
+    <section class="sec">
+      <div class="sec-h"><h2>Стиль общения</h2></div>
+      <div class="grp"><div class="pad stack">
+        <div class="chips">${styles}</div>
+        <textarea class="inp" id="sysPr" placeholder="Как ИИ должен с вами разговаривать?">${esc(p.system_prompt)}</textarea>
+        <button class="act" onclick="savePrompt()">Сохранить промпт</button>
+      </div></div>
+    </section>
+    <section class="sec">
+      <div class="sec-h"><h2>Что обо мне помнить</h2><span class="meta">${p.facts.length||''}</span></div>
+      <div class="grp">${facts || '<div class="empty">Расскажите о себе — бот будет учитывать это всегда.</div>'}
+        <div class="pad stack" style="border-top:1px solid var(--line)">
+          <textarea class="inp" id="factIn" placeholder="Например: живу в Хельсинки, люблю короткие ответы"></textarea>
+          <button class="act" onclick="addFact()">Запомнить</button>
+        </div>
+      </div>
+    </section>
+    <section class="sec">
+      <div class="sec-h"><h2>Месячный бюджет</h2><span class="meta">USD</span></div>
+      <div class="grp"><div class="pad stack">
+        <input class="inp" inputmode="decimal" id="bud" value="${S.params.budget||''}" placeholder="0 — без лимита">
+        <div class="hint">Бот остановится, когда лимит исчерпан.</div>
+        <button class="act" onclick="saveBudget()">Сохранить</button>
+      </div></div>
+    </section>`;
 }
 async function savePrompt(){ await save('profile',{system_prompt: $('sysPr').value}); toast('Промпт сохранён'); refresh(); }
 async function setStyle(n){ await save('profile',{style:n}); toast('Стиль: '+n); refresh(); }
@@ -593,43 +697,62 @@ async function addFact(){ const v=$('factIn').value.trim(); if(!v) return;
   await save('profile',{fact_add:v}); toast('Запомнил'); refresh(); }
 async function delFact(i){ await save('profile',{fact_del:i}); refresh(); }
 async function saveBudget(){ const v=parseFloat(($('bud').value||'0').replace(',','.'))||0;
-  await save('profile',{budget:v}); toast('Бюджет: $'+v); }
+  await save('profile',{budget:v}); toast('Бюджет: $'+v); refresh(); }
 
 // ---------- Функции ----------
-const FNAMES = {vision:'📷 Чтение фото', voice:'🎙 Голос → текст',
-  image_gen:'🎨 Генерация картинок', streaming:'⚡ Стриминг ответов',
-  markdown:'📝 Markdown в ответах', memory:'🧠 Память диалога',
-  auto_route:'🧭 Автовыбор модели', web_auto:'🔍 Автопоиск'};
+const FEAT = {
+  vision:['eye','Фото и OCR','Модель видит и читает изображения'],
+  voice:['mic','Голосовые','Речь превращается в текст'],
+  image_gen:['image','Генерация картинок','Команда /image'],
+  streaming:['bolt','Стриминг','Ответ печатается по мере генерации'],
+  markdown:['type','Markdown','Форматирование ответов'],
+  memory:['book','Память диалога','Контекст последних сообщений'],
+  auto_route:['shuffle','Автовыбор модели','Подмена под задачу: фото → vision-модель'],
+  web_auto:['globe','Автопоиск','Модель сама ищет в интернете'],
+};
 function rFuncs(){
-  $('tab-funcs').innerHTML = `<div class="card"><h2>Функции бота</h2>` +
-    Object.entries(S.settings).map(([k,v]) => `<div class="row"><span>${FNAMES[k]||esc(k)}</span>
-      <div class="sw ${v?'on':''}" onclick="tog('${esc(k)}')"><i></i></div></div>`).join('') +
-    `</div>`;
+  const rows = Object.entries(S.settings).map(([k,v])=>{
+    const f = FEAT[k] || ['sliders', k, ''];
+    return `<div class="row"><span class="tile">${ico(f[0],17)}</span>
+      <div class="rb"><div class="rt">${esc(f[1])}</div>${f[2]?`<div class="rs">${esc(f[2])}</div>`:''}</div>
+      <button class="sw ${v?'on':''}" role="switch" aria-checked="${v}" aria-label="${esc(f[1])}" onclick="tog('${esc(k)}')"></button></div>`;
+  }).join('');
+  $('tab-funcs').innerHTML = `<section class="sec"><div class="sec-h"><h2>Возможности</h2></div><div class="grp">${rows}</div></section>`;
 }
 async function tog(k){ const v=!S.settings[k]; S.settings[k]=v; render();
   try{ await api('/api/toggle',{key:k}); }catch(e){ toast(e.message); refresh(); } }
 
 // ---------- Ключи ----------
+const PROV = {openai:['O','OpenAI'],openrouter:['OR','OpenRouter'],anthropic:['A','Anthropic'],gemini:['G','Gemini'],groq:['GQ','Groq']};
 function rKeys(){
-  const provs = {openai:'OpenAI', openrouter:'OpenRouter', anthropic:'Anthropic', gemini:'Gemini', groq:'Groq (Whisper бесплатно)'};
-  const keyRows = Object.entries(S.keys).map(([p,m]) => m
-    ? `<div class="row"><span>${esc(provs[p]||p)}</span><span class="price">${esc(m)}</span></div>`
-    : `<div class="row"><span>${esc(provs[p]||p)}</span>
-        <button class="ghost" onclick="addKey('${esc(p)}')">➕ добавить</button></div>`).join('');
-  const aggRows = S.aggs.map(a=>`<div class="row">
-      <span>${esc(a.name)}<div class="price">${esc(a.base_url)} · ${esc(a.key_mask)}</div></span>
-      <button class="del" onclick="delAgg('${esc(a.name)}')">убрать</button></div>`).join('');
+  const keyRows = Object.entries(S.keys).map(([p,m])=>{
+    const [mono,title] = PROV[p] || [p.slice(0,2).toUpperCase(), p];
+    return `<div class="row"><span class="tile txt">${esc(mono)}</span>
+      <div class="rb"><div class="rt">${esc(title)}</div><div class="rs">${m?esc(m):'не добавлен'}</div></div>
+      ${m?`<button class="ghost" onclick="addKey('${esc(p)}')">Заменить</button>`
+         :`<button class="ghost" onclick="addKey('${esc(p)}')">${ico('plus',15)} Добавить</button>`}</div>`;
+  }).join('');
+  const aggRows = S.aggs.map(a=>`<div class="row"><span class="tile">${ico('link',16)}</span>
+      <div class="rb"><div class="rt">${esc(a.name)}</div><div class="rs">${esc(a.base_url)} · ${esc(a.key_mask)}</div></div>
+      <button class="iconbtn" aria-label="Удалить агрегатор" onclick="delAgg('${esc(a.name)}')">${ico('trash',17)}</button></div>`).join('');
   $('tab-keys').innerHTML = `
-    <div class="card"><h2>Ваши API-ключи (шифруются, видны только маски)</h2>${keyRows}
-      <div class="hint" style="margin-top:8px">Ключ живёт у вас: чужие запросы его не тратят.</div>
-    </div>
-    <div class="card"><h2>Свои агрегаторы (OpenAI-совместимые)</h2>
-      ${aggRows || '<div class="empty">DeepSeek, свой прокси, LM Studio — любой совместимый endpoint.</div>'}
-      <input type="text" id="agName" placeholder="имя (латиницей), напр. myapi">
-      <input type="url" id="agUrl" placeholder="https://api.example.com/v1">
-      <input type="password" id="agKey" placeholder="ключ">
-      <button class="act" onclick="addAgg()">Добавить агрегатор</button>
-    </div>`;
+    <section class="sec">
+      <div class="sec-h"><h2>API-ключи</h2><span class="meta">шифруются</span></div>
+      <div class="grp">${keyRows}</div>
+    </section>
+    <section class="sec">
+      <div class="sec-h"><h2>Свои агрегаторы</h2></div>
+      <div class="grp">
+        ${aggRows || '<div class="empty">DeepSeek, свой прокси, LM Studio — любой OpenAI-совместимый endpoint.</div>'}
+        <div class="pad stack" style="border-top:1px solid var(--line)">
+          <input class="inp" id="agName" placeholder="Имя (латиницей), напр. myapi">
+          <input class="inp" type="url" id="agUrl" placeholder="https://api.example.com/v1">
+          <input class="inp" type="password" id="agKey" placeholder="Ключ">
+          <button class="act" onclick="addAgg()">Добавить агрегатор</button>
+        </div>
+      </div>
+    </section>
+    <p class="hint" style="padding:0 4px">Ключ живёт у вас: чужие запросы его не тратят.</p>`;
 }
 async function addKey(p){
   const k = prompt('Вставьте ключ '+p+':'); if(!k) return;
@@ -644,12 +767,11 @@ async function delAgg(n){ await save('agg',{del:n}); toast('Убран'); refres
 
 // ---------- Модели ----------
 function modelRow(m){
-  const price = (m.in||m.out) ? `$${(+m.in).toFixed(2)}/$${(+m.out).toFixed(2)} за 1M` : 'бесплатно';
-  const ctx = m.context ? (m.context/1000)+'k' : '—';
-  return `<div class="mrow">
-    <span style="flex:1">${esc(m.name)} <span class="badge">${esc(m.badges)}</span>
-      <div class="price">${ctx} · ${price}</div></span>
-    <button class="ghost" onclick="pick('${esc(m.slug)}')">${m.cur?'✅ выбрана':(compare.has(m.slug)?'− сравнение':'сравнить')}</button>
+  return `<div class="mrow" onclick="pick('${esc(m.slug)}')">
+    <button class="check ${compare.has(m.slug)?'on':''}" aria-label="Сравнить" onclick="event.stopPropagation();toggleCmp('${esc(m.slug)}')">${compare.has(m.slug)?ico('check',15):''}</button>
+    <div class="rb"><div class="rt">${m.cur?'<span class="cur-dot"></span>':''}${esc(m.name)}</div>
+      <div class="rs">${esc(caps(m.badges)||'текст')} · ${numCtx(m.context)} · ${fmtPrice(m)}</div></div>
+    ${m.cur?'<span class="tag">выбрана</span>':''}
   </div>`;
 }
 function rModels(){
@@ -657,50 +779,67 @@ function rModels(){
   const other = S.models.filter(m=>!m.usable);
   let cmp = '';
   if(compare.size){
-    const cards = [...compare].map(sl=>S.models.find(m=>m.slug===sl)).filter(Boolean).map(m=>modelRow(m)).join('');
-    cmp = `<div class="card"><h2>Сравнение (${compare.size})</h2><div class="cmpbox">${cards}</div>
-      <div class="hint" style="margin-top:8px">«На сколько хватит» — на вкладке 💰 Баланс.</div></div>`;
+    const cards = [...compare].map(sl=>S.models.find(m=>m.slug===sl)).filter(Boolean).map(m=>`
+      <div class="cmpcard" onclick="toggleCmp('${esc(m.slug)}')">
+        <div class="cmpname">${esc(m.name)}</div>
+        <div class="rs">${esc(caps(m.badges)||'текст')}</div>
+        <div class="rs">контекст ${numCtx(m.context)}</div>
+        <div class="rs">${fmtPrice(m)} / 1M</div>
+      </div>`).join('');
+    cmp = `<section class="sec"><div class="sec-h"><h2>Сравнение</h2><span class="meta">${compare.size} из 3</span></div>
+      <div class="cmpgrid">${cards}</div></section>`;
   }
   $('tab-models').innerHTML = cmp + `
-    <div class="card"><h2>Доступные вам модели (${usable.length})</h2>
-      ${usable.map(modelRow).join('') || '<div class="empty">Нет ключей — добавьте на вкладке 🔑 Ключи.</div>'}
-    </div>
-    ${other.length?`<div class="card"><h2>Есть в каталоге, но нет ключа</h2><div class="hint">
-      ${other.slice(0,30).map(m=>esc(m.name)).join(' · ')}${other.length>30?' …':''}</div></div>`:''}`;
+    <section class="sec"><div class="sec-h"><h2>Доступные модели</h2><span class="meta">${usable.length}</span></div>
+      <div class="grp">${usable.map(modelRow).join('') || '<div class="empty">Нет моделей — добавьте ключ на вкладке «Ключи».</div>'}</div>
+      <p class="hint" style="padding:8px 4px 0">Нажмите на модель, чтобы выбрать. Квадратик слева — добавить в сравнение.</p>
+    </section>
+    ${other.length?`<section class="sec"><div class="sec-h"><h2>Нет ключа</h2><span class="meta">${other.length}</span></div>
+      <div class="grp"><div class="pad rs">${other.slice(0,30).map(m=>esc(m.name)).join(' · ')}${other.length>30?' …':''}</div></div></section>`:''}`;
 }
-async function pick(slug){
+function toggleCmp(slug){
   if(compare.has(slug)) compare.delete(slug);
   else if(compare.size<3) compare.add(slug);
+  render();
+}
+async function pick(slug){
   try{ await api('/api/model',{slug}); toast('Модель выбрана'); }
-  catch(e){ /* модель недоступна — просто сравнение */ }
+  catch(e){ toast(e.message); }
   refresh();
 }
 
 // ---------- Баланс ----------
 async function rBalance(){
-  $('tab-balance').innerHTML = '<div class="card"><h2>Считаю…</h2></div>';
+  $('tab-balance').innerHTML = '<div class="grp"><div class="empty">Считаю…</div></div>';
   try{ const r = await api('/api/balance');
-    $('tab-balance').innerHTML = `<div class="card"><h2>Баланс и запас хода</h2>
-      <div style="white-space:pre-line">${esc(r.text)}</div></div>`;
-  }catch(e){ $('tab-balance').innerHTML = `<div class="card"><h2>Ошибка</h2>${esc(e.message)}</div>`; }
+    $('tab-balance').innerHTML = `<section class="sec"><div class="sec-h"><h2>Баланс и запас хода</h2></div>
+      <div class="grp"><div class="pad"><div class="prose">${esc(r.text)}</div></div></div></section>`;
+  }catch(e){ $('tab-balance').innerHTML = `<div class="grp"><div class="empty">${esc(e.message)}</div></div>`; }
 }
 
 // ---------- Люди (владелец) ----------
 function rUsers(){
   if(!S.is_owner){ $('tab-users').innerHTML=''; return; }
   const rows = S.users.map(u=>`<div class="row">
-    <span>${u.user_id}${u.user_id===S.uid?' <span class="badge">— это вы</span>':''}
-      <div class="price">${u.active?'активен':'отозван'}</div></span>
-    ${u.user_id!==S.uid&&u.active?`<button class="del" onclick="revoke(${u.user_id})">отозвать</button>`:''}
+    <span class="dot ${u.active?'':'off'}"></span>
+    <div class="rb"><div class="rt mono">${u.user_id}${u.user_id===S.uid?' <span class="tag">это вы</span>':''}</div>
+      <div class="rs">${u.active?'активен':'доступ отозван'}</div></div>
+    ${u.user_id!==S.uid&&u.active?`<button class="ghost danger" onclick="revoke(${u.user_id})">Отозвать</button>`:''}
   </div>`).join('');
   const inv = S.invites.length
-    ? S.invites.map(c=>`<div class="inv">${esc(c)}</div>`).join('') + '<div class="hint">Один код — один человек</div>'
-    : '<div class="hint">Свободных кодов нет</div>';
+    ? S.invites.map(c=>`<button class="inv" onclick="copyInv('${esc(c)}')">${esc(c)}${ico('copy',14)}</button>`).join('')
+    : '<div class="empty">Свободных кодов нет</div>';
   $('tab-users').innerHTML = `
-    <div class="card"><h2>Белый список (${S.users.length})</h2>${rows}</div>
-    <div class="card"><h2>Инвайт-коды</h2>${inv}
-      <button class="act" onclick="mkInvite()">Создать код</button></div>`;
+    <section class="sec"><div class="sec-h"><h2>Белый список</h2><span class="meta">${S.users.length}</span></div>
+      <div class="grp">${rows}</div></section>
+    <section class="sec"><div class="sec-h"><h2>Инвайт-коды</h2></div>
+      <div class="grp"><div class="pad stack">
+        <div class="invs">${inv}</div>
+        <div class="hint">Один код — один человек: друг пишет боту <span class="mono">/start КОД</span></div>
+        <button class="act" onclick="mkInvite()">Создать код</button>
+      </div></div></section>`;
 }
+function copyInv(c){ try{ navigator.clipboard.writeText(c); toast('Код скопирован'); }catch(e){ toast(c); } }
 async function mkInvite(){ try{ const r=await api('/api/invite'); toast('Код: '+r.code); refresh(); }catch(e){toast(e.message);} }
 async function revoke(id){ if(!confirm('Отозвать доступ?')) return;
   await save('revoke',{user_id:id}); toast('Доступ отозван'); refresh(); }
@@ -720,18 +859,20 @@ let wStep = 0;
 function startWizard(){ wStep=0; $('wizard').style.display='flex'; step(); }
 function endWizard(){ $('wizard').style.display='none'; refresh(); }
 function step(){
+  $('wdots').innerHTML = [0,1,2].map(i=>`<i class="${i<=wStep?'on':''}"></i>`).join('');
   const T = [
-    ['Шаг 1 из 3','🔑 Добавьте свой API-ключ',
+    ['Шаг 1 из 3 · Ключ','Добавьте свой API-ключ',
       'Ключ — только ваш: никто другой его не тратит. Бесплатный Groq (console.groq.com) — самый быстрый путь.',
-      `<select id="wProv" style="width:100%;padding:11px;border-radius:12px;background:var(--bg);color:var(--tx);border:1px solid var(--inb)">
-        <option value="groq">Groq (бесплатный ключ)</option><option value="openrouter">OpenRouter</option>
-        <option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="gemini">Gemini</option></select>
-       <input type="password" id="wKey" placeholder="вставьте ключ">
-       <button class="act" onclick="wKey()">Добавить ключ</button>`],
-    ['Шаг 2 из 3','🧠 Выберите модель',
+      `<div class="stack">
+        <select class="inp" id="wProv">
+          <option value="groq">Groq (бесплатный ключ)</option><option value="openrouter">OpenRouter</option>
+          <option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="gemini">Gemini</option></select>
+        <input class="inp" type="password" id="wKey" placeholder="Вставьте ключ">
+        <button class="act" onclick="wKey()">Добавить ключ</button></div>`],
+    ['Шаг 2 из 3 · Модель','Выберите модель',
       'Каталог построен из вашего ключа. Модель можно сменить в любой момент.',
-      `<div id="wModels"></div>`],
-    ['Шаг 3 из 3','🎉 Готово',
+      `<div class="grp" id="wModels"></div>`],
+    ['Шаг 3 из 3 · Готово','Всё настроено',
       'Профиль, функции, баланс — всё в этой панели. Пишите боту в чат как обычно.',
       `<button class="act" onclick="endWizard()">Начать общение</button>`],
   ][wStep];
@@ -739,9 +880,10 @@ function step(){
   if(wStep===1){
     const usable = S.models.filter(m=>m.usable);
     $('wModels').innerHTML = usable.slice(0,25).map(m=>
-      `<div class="mrow" onclick="wModel('${esc(m.slug)}')" style="cursor:pointer">
-        <span>${esc(m.name)} <span class="badge">${esc(m.badges)}</span></span><span class="price">выбрать</span></div>`).join('')
-      || '<div class="empty">Модели появятся через несколько секунд — обновите (кнопка ниже).</div><button class="ghost" onclick="refresh()">Обновить</button>';
+      `<div class="mrow" onclick="wModel('${esc(m.slug)}')">
+        <div class="rb"><div class="rt">${esc(m.name)}</div><div class="rs">${esc(caps(m.badges))}</div></div>
+        <span class="lnk">Выбрать</span></div>`).join('')
+      || '<div class="empty">Модели появятся через несколько секунд — обновите.</div><div class="pad"><button class="ghost" onclick="refresh()">Обновить</button></div>';
   }
 }
 async function wKey(){
