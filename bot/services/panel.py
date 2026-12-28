@@ -610,46 +610,66 @@ async def start_panel(cfg: Settings, bot, pool) -> web.AppRunner:
 
 PAGE = r"""<!doctype html>
 <html lang="ru"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="Панель управления личным Telegram-ботом с ИИ: профиль, функции, ключи, модели, чат и баланс.">
 <title>Панель бота</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
+/* Hallmark · shape: app screen · scope: app · genre: modern-minimal (inferred) · theme: project tokens · nav: sidebar, topbar · footer: none · v2.0.0
+ * pre-emit critique: P5 H4 E5 S4 R5 V4 · weakest: S, an operations dashboard should feel familiar; kept the product tokens and made the desktop shell earn its space with a sidebar, capped content and two-pane chat */
+/* Hallmark · waive 24b · existing mobile surface keeps its tight optical rhythm · desktop rows reuse the same close spacing, three optical nudges at most */
 :root{
   --bg:#0F1115;--surface:#171A20;--surface2:#1E222B;--inset:#0B0D11;
+  --side:#12151A;--side-line:rgba(255,255,255,.07);
   --line:rgba(255,255,255,.065);--line2:rgba(255,255,255,.12);
-  --tx:#ECEFF5;--tx2:#9AA3B2;--tx3:#6C7484;
+  --tx:#ECEFF5;--tx2:#9AA3B2;--tx3:#8790A0;
   --acc:#F0A36B;--acc-tx:#1A130C;--acc-soft:rgba(240,163,107,.14);
   --ok:#57B98A;--bad:#F07E7E;
   --trk-off:#262B35;--thumb-off:#8A93A3;
+  --shadow-pop:0 20px 52px -22px rgba(4,6,10,.72);
+  --scrim:rgba(6,8,12,.84);
+  --font:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,system-ui,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --side-w:14.5rem;--content-max:80rem;
   color-scheme:dark;
 }
 html[data-theme="light"]{
   --bg:#F7F6F2;--surface:#FFFFFF;--surface2:#F0EEE8;--inset:#F3F1EB;
+  --side:#EFEDE7;--side-line:rgba(35,30,20,.09);
   --line:rgba(35,30,20,.09);--line2:rgba(35,30,20,.16);
-  --tx:#20242B;--tx2:#5E6672;--tx3:#8C929C;
+  --tx:#20242B;--tx2:#5E6672;--tx3:#646C78;
   --acc:#A85A28;--acc-tx:#FFFFFF;--acc-soft:rgba(168,90,40,.10);
   --ok:#1E7A4C;--bad:#C23A3A;
   --trk-off:#D8D4CB;--thumb-off:#FFFFFF;
+  --shadow-pop:0 20px 52px -24px rgba(35,30,20,.30);
+  --scrim:rgba(35,30,20,.52);
   color-scheme:light;
 }
 *{box-sizing:border-box;margin:0;padding:0}
 [hidden]{display:none!important}
-html{-webkit-text-size-adjust:100%}
-body{font:15px/1.45 -apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,system-ui,sans-serif;
-  background:var(--bg);color:var(--tx);min-height:100dvh;
+html{-webkit-text-size-adjust:100%;overflow-x:clip;scrollbar-color:var(--line2) transparent;scrollbar-width:thin}
+body{font:15px/1.45 var(--font);
+  background:var(--bg);color:var(--tx);min-height:100dvh;overflow-x:clip;
   -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;
   padding-bottom:calc(78px + env(safe-area-inset-bottom))}
-button,input,textarea,select{font:inherit;color:inherit}
+::selection{background:var(--acc-soft);color:var(--tx)}
+button,input,textarea,select{font:inherit;color:inherit;caret-color:var(--acc)}
 button{cursor:pointer;-webkit-tap-highlight-color:transparent}
+button:disabled{cursor:not-allowed}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 svg{display:block;flex:0 0 auto}
-.top{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;
-  padding:12px 16px 8px;background:var(--bg);
+.side{display:none}
+.top{position:sticky;top:0;z-index:5;background:var(--bg);
   background:color-mix(in srgb,var(--bg) 86%,transparent);
   backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
-.top h1{font-size:19px;font-weight:650;letter-spacing:-.01em;text-wrap:balance}
+.top-in{width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px 8px}
+.top h1{font-size:19px;font-weight:650;letter-spacing:-.01em;text-wrap:balance;line-height:1.25}
+.top-sub{display:none}
+.top-right{display:flex;align-items:center;gap:10px;flex:0 0 auto}
+.top-user{display:none}
 .iconbtn{width:44px;height:44px;display:grid;place-items:center;border:0;background:transparent;
   color:var(--tx2);border-radius:12px;flex:0 0 auto}
+.iconbtn{transition:background-color .15s ease,color .15s ease}
 .iconbtn:active{background:var(--surface2);color:var(--tx)}
 main{max-width:600px;margin:0 auto;padding:4px 16px 16px}
 .sec{margin-bottom:22px}
@@ -662,6 +682,10 @@ main{max-width:600px;margin:0 auto;padding:4px 16px 16px}
 .mrow{display:flex;align-items:center;gap:12px;padding:11px 14px;position:relative;cursor:pointer}
 .mrow+.mrow::before{content:"";position:absolute;left:14px;right:0;top:0;height:1px;background:var(--line)}
 .mrow:active{background:var(--surface2)}
+.mrow-pick{flex:1;min-width:0;display:flex;align-items:center;gap:10px;border:0;background:transparent;
+  padding:0;text-align:left;color:var(--tx);font:inherit;cursor:pointer;border-radius:8px}
+.mrow-pick .rb{gap:1px}
+.mrow-pick .rt,.mrow-pick .rs{display:block}
 .rb{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
 .rt{font-size:15px;line-height:1.32;overflow-wrap:anywhere}
 .rs{font-size:12.5px;color:var(--tx2);line-height:1.38;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
@@ -702,10 +726,27 @@ select.inp{appearance:none;background-image:linear-gradient(45deg,transparent 50
 .chip{min-height:36px;padding:0 13px;border-radius:99px;border:1px solid var(--line2);
   background:transparent;color:var(--tx2);font-size:13.5px;transition:background-color .15s,color .15s,border-color .15s}
 .chip.on{background:var(--acc-soft);border-color:var(--acc);color:var(--acc);font-weight:600}
-.cmpgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:8px}
-.cmpcard{background:var(--surface);border:1px solid var(--acc);border-radius:12px;padding:10px;
-  display:flex;flex-direction:column;gap:3px;text-align:left;cursor:pointer}
-.cmpname{font-size:13px;font-weight:600;line-height:1.25;overflow-wrap:anywhere}
+.cmp-list{display:flex;flex-direction:column;gap:8px}
+.cmpcard{width:100%;background:var(--surface);border:1px solid var(--acc);border-radius:12px;padding:11px 12px;
+  display:flex;flex-direction:column;gap:3px;text-align:left;cursor:pointer;color:var(--tx);
+  transition:border-color .15s ease,background-color .15s ease}
+.cmp-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.cmp-check{flex:0 0 auto;width:22px;height:22px;border-radius:7px;background:var(--acc-soft);color:var(--acc);display:grid;place-items:center}
+.cmpname{font-size:13.5px;font-weight:600;line-height:1.25;overflow-wrap:anywhere;min-width:0}
+.cmp-hint{margin-top:8px}
+.cmp-empty{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;align-items:flex-start;gap:11px}
+.cmp-empty .rt{font-size:14px;font-weight:550}
+/* сетки десктопа: на мобильных просто блоки */
+.models-layout{display:flex;flex-direction:column}
+.models-main{min-width:0}
+.models-side{margin-bottom:22px}
+.models-layout:not(.has-cmp) .models-side{display:none}
+.models-layout.has-cmp .models-side{order:-1}
+.models-side .sec{margin-bottom:0}
+.m-more{margin-top:10px;text-align:center}
+.m-hint{padding:8px 4px 0}
+.keys-note{padding:0 4px}
+.chat-layout{display:block}
 .check{flex:0 0 auto;width:28px;height:28px;border-radius:9px;border:1.5px solid var(--line2);
   display:grid;place-items:center;background:transparent;color:var(--acc);padding:0;position:relative}
 .check::after{content:"";position:absolute;inset:-8px}
@@ -714,13 +755,14 @@ select.inp{appearance:none;background-image:linear-gradient(45deg,transparent 50
   margin-right:7px;vertical-align:1px}
 .tag{font-size:11.5px;color:var(--ok);font-weight:600;flex:0 0 auto}
 .empty{padding:22px 14px;text-align:center;color:var(--tx2);font-size:13.5px}
-.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;font-variant-numeric:tabular-nums}
+.mono{font-family:var(--mono);font-size:13px;font-variant-numeric:tabular-nums}
 .dot{flex:0 0 auto;width:8px;height:8px;border-radius:50%;background:var(--ok)}
 .dot.off{background:var(--tx3)}
 .invs{display:flex;flex-wrap:wrap;gap:8px}
 .inv{display:inline-flex;align-items:center;gap:8px;padding:9px 12px;border-radius:10px;
-  border:1px dashed var(--line2);background:var(--surface2);color:var(--acc);
-  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:15px;font-weight:700;letter-spacing:.14em}
+  border:1px dashed var(--acc);background:var(--surface2);color:var(--tx);
+  font-family:var(--mono);font-size:15px;font-weight:700;letter-spacing:.02em}
+.inv svg{color:var(--tx2)}
 .inv:active{opacity:.75}
 .prose{white-space:pre-line;font-size:14px;line-height:1.65;font-variant-numeric:tabular-nums;color:var(--tx)}
 .toast{position:fixed;left:50%;bottom:calc(86px + env(safe-area-inset-bottom));
@@ -728,12 +770,16 @@ select.inp{appearance:none;background-image:linear-gradient(45deg,transparent 50
   color:var(--tx);padding:9px 14px;border-radius:12px;font-size:13.5px;opacity:0;pointer-events:none;
   transition:opacity .18s ease,transform .18s ease;max-width:calc(100% - 32px);text-align:center}
 .toast.show{opacity:1;transform:translate(-50%,0)}
-nav{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;justify-content:space-around;gap:2px;
+#nav{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;justify-content:space-around;gap:2px;
   padding:6px 8px calc(6px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line)}
-nav button{flex:1 1 0;min-width:0;background:none;border:0;color:var(--tx3);display:flex;flex-direction:column;
-  align-items:center;gap:3px;padding:6px 1px 4px;font-size:10.5px;font-weight:500;border-radius:10px;
+#nav button{flex:1 1 0;min-width:0;background:none;border:0;color:var(--tx3);display:flex;flex-direction:column;
+  align-items:center;gap:3px;padding:6px 1px 4px;font-size:11px;font-weight:500;border-radius:10px;
   transition:color .15s ease;white-space:nowrap}
-nav button.cur{color:var(--acc)}
+#nav button.cur{color:var(--acc)}
+@media (max-width:22rem){
+  #nav{gap:0;padding-left:0;padding-right:0}
+  #nav button{padding-left:0;padding-right:0;letter-spacing:-.04em}
+}
 @keyframes secin{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 main>section:not([hidden]){animation:secin .18s ease-out}
 /* поиск и чипы каталогов */
@@ -777,38 +823,208 @@ main>section:not([hidden]){animation:secin .18s ease-out}
 @keyframes blink{0%,80%,100%{opacity:.25}40%{opacity:1}}
 .composer{position:sticky;bottom:calc(60px + env(safe-area-inset-bottom));z-index:4;display:flex;gap:8px;
   align-items:flex-end;background:var(--bg);padding:8px 0 6px}
-.composer textarea{flex:1;min-height:44px;max-height:120px;resize:none;padding:11px 12px;line-height:1.4}
+.composer textarea{flex:1;min-height:44px;max-height:132px;resize:none;padding:11px 12px;line-height:1.4}
 .sendbtn{flex:0 0 auto;width:44px;height:44px;border-radius:12px;border:0;background:var(--acc);
   color:var(--acc-tx);display:grid;place-items:center;transition:transform .12s ease,opacity .12s ease}
 .sendbtn:active{transform:scale(.94)}
-.sendbtn:disabled{opacity:.45}
+.sendbtn:disabled{background:var(--surface2);color:var(--tx2);cursor:not-allowed}
 /* вход по Telegram ID */
-#login{position:fixed;inset:0;z-index:25;background:var(--bg);display:flex;padding:24px}
-.loginbox{max-width:340px;margin:auto;width:100%;display:flex;flex-direction:column;gap:10px}
-.loginbox h2{font-size:21px;font-weight:650;letter-spacing:-.01em;margin-top:4px}
-.loginbox .hint{font-size:13px}
-#wizard{position:fixed;inset:0;z-index:20;background:var(--bg);display:none;flex-direction:column;
-  padding:28px 20px calc(20px + env(safe-area-inset-bottom));max-width:560px;margin:0 auto;overflow:auto}
+#login{position:fixed;inset:0;z-index:25;background:var(--bg);display:flex;padding:24px;overflow:auto}
+.loginbox{max-width:400px;margin:auto;width:100%;display:flex;flex-direction:column;gap:11px;
+  background:var(--surface);border-radius:18px;padding:26px 24px;box-shadow:var(--shadow-pop)}
+.loginbox h2{font-size:22px;font-weight:650;letter-spacing:-.01em;margin-top:4px}
+.loginbox .hint{font-size:13px;line-height:1.5}
+.loginbox .inp{min-height:46px}
+#wizard{position:fixed;inset:0;z-index:20;background:var(--bg);display:none;flex-direction:column;align-items:center;
+  padding:28px 20px calc(20px + env(safe-area-inset-bottom));overflow:auto}
+.wizard-card{width:100%;max-width:560px;background:var(--bg);display:flex;flex-direction:column;min-height:0}
 .wdots{display:flex;gap:6px;margin-bottom:18px}
 .wdots i{height:4px;width:22px;border-radius:99px;background:var(--surface2);transition:background-color .2s}
 .wdots i.on{background:var(--acc)}
 #wizard .wstep{font-size:12.5px;color:var(--tx2);margin-bottom:4px}
-#wizard h3{font-size:22px;font-weight:650;letter-spacing:-.01em;margin-bottom:8px;text-wrap:balance}
+#wizard h2{font-size:22px;font-weight:650;letter-spacing:-.01em;margin-bottom:8px;text-wrap:balance}
 #wizard .hint{margin-bottom:16px}
+@media (min-width:40rem) and (max-width:59.99rem){
+  .top-in{padding:14px 24px 10px}
+  main{max-width:720px;padding:8px 24px 24px}
+}
+@media (min-width:60rem){
+  body{display:grid;grid-template-columns:var(--side-w) minmax(0,1fr);grid-template-rows:auto 1fr;
+    padding-bottom:0;font-size:14.5px}
+  .side{display:flex;flex-direction:column;position:fixed;left:0;top:0;width:var(--side-w);
+    height:100dvh;overflow-y:auto;z-index:6;padding:22px 14px 16px;
+    background:var(--side);border-right:1px solid var(--side-line);scrollbar-color:var(--line2) transparent;scrollbar-width:thin}
+  .brand{display:flex;align-items:center;gap:11px;padding:0 8px 24px}
+  .brand-mark{width:38px;height:38px;border-radius:11px;background:var(--acc);color:var(--acc-tx);
+    display:grid;place-items:center;flex:0 0 auto}
+  .brand-name{font-size:15px;font-weight:650;letter-spacing:-.01em;line-height:1.2}
+  .brand-sub{font-size:12px;color:var(--tx2);line-height:1.3;margin-top:2px}
+  .snav{display:flex;flex-direction:column;gap:3px}
+  .snav-item{display:flex;align-items:center;gap:11px;width:100%;min-height:42px;padding:0 11px;border:0;
+    border-radius:10px;background:transparent;color:var(--tx2);font-size:14px;font-weight:500;
+    text-align:left;white-space:nowrap;transition:background-color .15s ease,color .15s ease}
+  .snav-item.cur{background:var(--acc-soft);color:var(--acc);font-weight:600}
+  .side-foot{margin-top:auto;padding-top:14px;border-top:1px solid var(--side-line)}
+  .side-theme{display:flex;align-items:center;gap:10px;width:100%;min-height:42px;padding:0 11px;border:0;
+    border-radius:10px;background:transparent;color:var(--tx2);font-size:13.5px;font-weight:500;
+    text-align:left;white-space:nowrap;transition:background-color .15s ease,color .15s ease}
+  .st-ico{display:grid;place-items:center}
+  .top{grid-column:2;grid-row:1;position:relative;top:auto;padding:0;border-bottom:1px solid var(--line);
+    background:var(--bg);backdrop-filter:none;-webkit-backdrop-filter:none}
+  .top-in{max-width:var(--content-max);margin:0 auto;padding:18px 32px 16px}
+  .top h1{font-size:22px;letter-spacing:-.015em}
+  .top-sub{display:block;font-size:13px;color:var(--tx2);line-height:1.35;margin-top:3px}
+  .top-user{display:flex;align-items:center;gap:6px;min-height:34px;padding:0 11px;border:1px solid var(--line);
+    border-radius:9px;background:var(--surface);font-size:12.5px;color:var(--tx2);white-space:nowrap}
+  .tu-ico{display:grid;place-items:center;color:var(--tx3)}
+  .top-uid{font-family:var(--mono);font-size:11.5px;color:var(--tx3);font-variant-numeric:tabular-nums}
+  .top-theme{display:none}
+  #nav{display:none}
+  main{grid-column:2;grid-row:2;width:100%;max-width:var(--content-max);margin:0 auto;padding:26px 32px 56px}
+  .sec{margin-bottom:24px}
+  .sec-h{margin:0 2px 9px}
+  .sec-h h2{font-size:13.5px;font-weight:600}
+  .grp{border-radius:14px}
+  .row{min-height:58px;padding:12px 16px;gap:13px}
+  .mrow{padding:12px 16px}
+  .pad{padding:15px 16px 16px}
+  .rt{font-size:14.5px}
+  .rs{font-size:12.5px}
+  .hint{font-size:13px}
+  .iconbtn{width:38px;height:38px;border-radius:10px}
+  .rowact{min-height:44px;padding:11px 16px;transition:background-color .15s ease}
+  .act{min-height:42px;transition:opacity .15s ease,transform .12s ease}
+  .ghost{min-height:34px;padding:0 12px;transition:background-color .15s ease,border-color .15s ease}
+  .chip{min-height:34px;padding:0 14px;transition:background-color .15s ease,color .15s ease,border-color .15s ease}
+  .inp{min-height:42px;padding:10px 12px;font-size:14.5px}
+  textarea.inp{min-height:104px}
+  .mrow,.chatrow{transition:background-color .15s ease}
+  .check::after{inset:-6px}
+  .toast{left:auto;right:32px;bottom:24px;max-width:360px;text-align:left;transform:translateY(6px)}
+  .toast.show{transform:translateY(0)}
+  /* раскладки разделов */
+  .dash-2{display:grid;grid-template-columns:minmax(0,1.28fr) minmax(0,1fr);gap:24px;align-items:start}
+  .dash-col{display:flex;flex-direction:column;gap:24px;min-width:0}
+  .dash-col>.sec,.dash-2>.sec{margin-bottom:0}
+  .keys-grid,.users-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .keys-note{padding:14px 4px 0}
+  .grp-2col{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .grp-2col>.row+.row::before{display:none}
+  .grp-2col>.row{border-top:1px solid var(--line)}
+  .grp-2col>.row:nth-child(-n+2){border-top:0}
+  .grp-2col>.row:nth-child(even){border-left:1px solid var(--line)}
+  .grp-2col>.empty{grid-column:1/-1}
+  /* модели и сравнение */
+  .models-layout{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:24px;align-items:start}
+  .models-layout.has-cmp .models-side,.models-layout:not(.has-cmp) .models-side{display:block;order:0;margin-bottom:0;
+    position:sticky;top:24px}
+  .models-main{container:models / inline-size}
+  .m-more{margin-top:12px}
+  @container models (min-width:700px){
+    .mlist{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+    .mlist>.mrow+.mrow::before{display:none}
+    .mlist>.mrow{border-top:1px solid var(--line)}
+    .mlist>.mrow:nth-child(-n+2){border-top:0}
+    .mlist>.mrow:nth-child(even){border-left:1px solid var(--line)}
+    .mlist>.empty{grid-column:1/-1}
+  }
+  /* баланс */
+  .balance-grid{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);
+    grid-template-areas:"or range" "vendors range";gap:24px;align-items:start}
+  .balance-grid.no-or{grid-template-columns:minmax(0,1fr);grid-template-areas:"range" "vendors"}
+  .balance-grid>.sec{margin-bottom:0}
+  .balance-or{grid-area:or}
+  .balance-range{grid-area:range}
+  .balance-vendors{grid-area:vendors}
+  /* чат: список и диалог рядом */
+  .chat-layout{display:grid;grid-template-columns:minmax(240px,300px) minmax(0,1fr);
+    height:calc(100dvh - 165px);min-height:480px;max-height:900px;background:var(--surface);
+    border:1px solid var(--line);border-radius:16px;overflow:hidden}
+  .chat-side{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--inset);
+    border-right:1px solid var(--line)}
+  .chat-side-head{display:flex;align-items:baseline;justify-content:space-between;padding:16px 16px 10px}
+  .chat-side-head h2{font-size:13.5px;font-weight:600;color:var(--tx2)}
+  .chat-side-head .meta{font-size:12px;color:var(--tx3);font-variant-numeric:tabular-nums}
+  .chat-list{flex:1;min-height:0;overflow-y:auto;padding:0 8px 8px;display:flex;flex-direction:column;gap:2px;
+    scrollbar-color:var(--line2) transparent;scrollbar-width:thin}
+  .chat-list .chatrow{flex:0 0 auto;padding:10px;border-radius:10px}
+  .chat-list .chatrow+.chatrow::before{display:none}
+  .chat-list .chatrow.cur{background:var(--acc-soft)}
+  .chat-list .chatrow.cur .tile{background:var(--acc);color:var(--acc-tx)}
+  .chat-list .chatrow .rt{font-size:14px}
+  .chat-del{width:32px;height:32px;border-radius:8px}
+  .chat-side-foot{padding:10px 12px 12px;border-top:1px solid var(--line)}
+  .chat-pane{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--surface)}
+  .chat-pane .chathead{padding:14px 20px 12px;margin:0;min-height:56px;border-bottom:1px solid var(--line)}
+  .chat-pane .chathead .ttl{font-size:15px}
+  .chat-scroll{flex:1;min-height:0;overflow-y:auto;padding:18px 20px 10px;
+    scrollbar-color:var(--line2) transparent;scrollbar-width:thin}
+  .chat-scroll .msgs{padding:0;gap:12px;max-width:840px;margin:0 auto}
+  .chat-pane .bubble{max-width:72%;font-size:14.5px;line-height:1.5}
+  .chat-pane .msg.ai .bubble{background:var(--surface2);border-color:transparent}
+  .chat-pane .composer{position:static;z-index:auto;bottom:auto;padding:12px 20px 16px;
+    background:var(--surface);border-top:1px solid var(--line);max-width:none}
+  .chat-pane .composer textarea{min-height:44px;height:44px;max-height:132px}
+  .chat-empty{flex:1;display:grid;place-items:center;padding:32px;text-align:center}
+  .chat-empty-box{max-width:340px;display:flex;flex-direction:column;align-items:center;gap:8px}
+  .chat-empty-ico{width:48px;height:48px;border-radius:14px;background:var(--surface2);color:var(--tx2);
+    display:grid;place-items:center;margin-bottom:4px}
+  .chat-empty-box .rt{font-size:16px;font-weight:600}
+  .chat-empty-box .rs{font-size:13px;line-height:1.5}
+  /* онбординг */
+  #wizard{background:var(--scrim);padding:32px;justify-content:center}
+  .wizard-card{max-width:720px;max-height:calc(100dvh - 64px);overflow-y:auto;padding:32px 36px 34px;
+    background:var(--surface);border-radius:20px;box-shadow:var(--shadow-pop)}
+  #wizard h2{font-size:24px}
+  #wizard .hint{margin-bottom:18px}
+  #wmodels{max-height:330px;overflow-y:auto}
+}
+@media (min-width:60rem) and (hover:hover){
+  .snav-item:hover,.side-theme:hover{background:var(--surface2);color:var(--tx)}
+  .snav-item.cur:hover{background:var(--acc-soft);color:var(--acc)}
+  .rowact:hover,.mrow:hover,.chatrow:hover,.iconbtn:hover,.cmpcard:hover{background:var(--surface2)}
+  .iconbtn:hover{color:var(--tx)}
+  .act:hover{opacity:.92}
+  .ghost:hover{background:var(--surface);border-color:var(--line2)}
+  .chip:hover{border-color:var(--tx3);color:var(--tx)}
+  .chip.on:hover{border-color:var(--acc);color:var(--acc)}
+  .chat-list .chatrow:hover{background:var(--surface2)}
+  .chat-list .chatrow.cur:hover{background:var(--acc-soft)}
+  .chat-del{opacity:0;transition:opacity .15s ease}
+  .chatrow:hover .chat-del,.chatrow:focus-within .chat-del,.chatrow.cur .chat-del{opacity:1}
+}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:0s!important;animation-duration:0s!important}}
 </style></head><body>
 
+<aside class="side" aria-label="Боковая навигация">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 4H4v13h4v4l5-4h7V4Z"/></svg></span>
+    <div><div class="brand-name">Панель бота</div><div class="brand-sub">AI-ассистент</div></div>
+  </div>
+  <nav id="snav" class="snav" aria-label="Разделы панели"></nav>
+  <div class="side-foot">
+    <button type="button" class="side-theme" id="sideThemeBtn" onclick="flipTheme()"><span class="st-ico" id="sideThemeIco"></span><span id="sideThemeTxt">Сменить тему</span></button>
+  </div>
+</aside>
+
 <header class="top">
-  <h1 id="ttl">Панель</h1>
-  <button class="iconbtn" id="themeBtn" onclick="flipTheme()" aria-label="Сменить тему"></button>
+  <div class="top-in">
+    <div class="top-txt"><h1 id="ttl">Панель</h1><p class="top-sub" id="topSub"></p></div>
+    <div class="top-right">
+      <div class="top-user" id="topUser" hidden></div>
+      <button type="button" class="iconbtn top-theme" id="themeBtn" onclick="flipTheme()" aria-label="Сменить тему"></button>
+    </div>
+  </div>
 </header>
 
-<div id="wizard">
-  <div class="wdots" id="wdots"></div>
-  <div class="wstep" id="wStep">Шаг 1 из 3</div>
-  <h3 id="wTitle"></h3>
-  <div class="hint" id="wHint"></div>
-  <div id="wBody"></div>
+<div id="wizard" role="dialog" aria-modal="true" aria-labelledby="wTitle">
+  <div class="wizard-card">
+    <div class="wdots" id="wdots"></div>
+    <div class="wstep" id="wStep">Шаг 1 из 3</div>
+    <h2 id="wTitle"></h2>
+    <div class="hint" id="wHint"></div>
+    <div id="wBody"></div>
+  </div>
 </div>
 
 <main id="app" hidden>
@@ -821,14 +1037,14 @@ main>section:not([hidden]){animation:secin .18s ease-out}
   <section id="tab-users"></section>
 </main>
 
-<div id="login" hidden>
+<div id="login" role="dialog" aria-modal="true" aria-labelledby="loginTitle" hidden>
   <div class="loginbox">
     <span class="tile" style="width:42px;height:42px;border-radius:12px" id="loginIcon"></span>
-    <h2>Вход в панель</h2>
-    <p class="hint">Введите ваш Telegram ID — бот пришлёт в чат кнопку подтверждения. ID можно узнать у @userinfobot.</p>
-    <input class="inp" id="tgId" inputmode="numeric" autocomplete="off" placeholder="Например, 123456789">
-    <button class="act" onclick="loginStart()">Продолжить</button>
-    <p class="hint" id="loginStatus"></p>
+    <h2 id="loginTitle">Вход в панель</h2>
+    <p class="hint">Введите ваш Telegram ID: бот пришлёт в чат кнопку подтверждения. ID можно узнать у @userinfobot.</p>
+    <input class="inp" id="tgId" inputmode="numeric" autocomplete="off" placeholder="Например, 123456789" aria-label="Telegram ID">
+    <button type="button" class="act" onclick="loginStart()">Продолжить</button>
+    <p class="hint" id="loginStatus" role="status" aria-live="polite"></p>
   </div>
 </div>
 
@@ -873,9 +1089,10 @@ let S = null, tab = 'profile', compare = new Set(), myTheme = '';
 let sid = localStorage.getItem('sid') || '';
 
 const TABS = [
-  ['profile','user','Профиль'], ['funcs','sliders','Функции'], ['keys','key','Ключи'],
-  ['models','cpu','Модели'], ['chat','chat','Чат'], ['balance','wallet','Баланс'],
-  ['users','users','Люди'],
+  ['profile','user','Профиль','Стиль, память и бюджет'], ['funcs','sliders','Функции','Что умеет бот'],
+  ['keys','key','Ключи','API-ключи и агрегаторы'], ['models','cpu','Модели','Каталог и выбор модели'],
+  ['chat','chat','Чат','Диалоги с ботом'], ['balance','wallet','Баланс','Остатки и расходы'],
+  ['users','users','Люди','Доступ и приглашения'],
 ];
 
 // capability emoji -> words (no emoji in UI)
@@ -895,15 +1112,23 @@ async function api(path, body){
   if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
   return j;
 }
+function defaultTheme(){
+  if(wa.colorScheme === 'light' || wa.colorScheme === 'dark') return wa.colorScheme;
+  return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+}
 function applyTheme(){
-  const tg = wa.colorScheme === 'light' ? 'light' : 'dark';
-  const cur = myTheme || tg;
+  const cur = myTheme || defaultTheme();
   document.documentElement.dataset.theme = cur;
-  $('themeBtn').innerHTML = ico(cur === 'dark' ? 'sun' : 'moon', 20);
+  const next = cur === 'dark' ? 'sun' : 'moon';
+  const label = cur === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему';
+  $('themeBtn').innerHTML = ico(next, 20);
+  $('themeBtn').setAttribute('aria-label', label);
+  $('sideThemeIco').innerHTML = ico(next, 18);
+  $('sideThemeTxt').textContent = cur === 'dark' ? 'Светлая тема' : 'Тёмная тема';
+  $('sideThemeBtn').setAttribute('aria-label', label);
 }
 async function flipTheme(){
-  const tg = wa.colorScheme === 'light' ? 'light' : 'dark';
-  myTheme = (myTheme || tg) === 'dark' ? 'light' : 'dark';
+  myTheme = (myTheme || defaultTheme()) === 'dark' ? 'light' : 'dark';
   applyTheme(); save('theme', {theme: myTheme});
 }
 async function save(path, body){ try{ await api('/api/'+path, body); }catch(e){ toast(e.message); } }
@@ -912,9 +1137,22 @@ function nav(){
   const isOwner = S && S.is_owner;
   const items = TABS.filter(t => t[0]!=='users' || isOwner);
   $('nav').innerHTML = items.map(([id,ic,ti]) =>
-    `<button data-t="${id}" class="${id===tab?'cur':''}"${id===tab?' aria-current="page"':''} onclick="go('${id}')">${ico(ic,22)}<span>${ti}</span></button>`).join('');
+    `<button type="button" data-t="${id}" class="${id===tab?'cur':''}"${id===tab?' aria-current="page"':''} onclick="go('${id}')">${ico(ic,22)}<span>${ti}</span></button>`).join('');
+  $('snav').innerHTML = items.map(([id,ic,ti]) =>
+    `<button type="button" data-t="${id}" class="snav-item ${id===tab?'cur':''}"${id===tab?' aria-current="page"':''} onclick="go('${id}')">${ico(ic,19)}<span>${ti}</span></button>`).join('');
   const cur = items.find(t => t[0]===tab);
-  if(cur) $('ttl').textContent = cur[2];
+  if(cur){
+    $('ttl').textContent = cur[2];
+    $('topSub').textContent = cur[3] || '';
+    document.title = 'Панель бота: ' + cur[2];
+  }
+  const tu = $('topUser');
+  if(tu){
+    if(S && S.uid){
+      tu.hidden = false;
+      tu.innerHTML = `<span class="tu-ico">${ico('user',15)}</span><span>${S.is_owner?'Владелец':'Пользователь'}</span><span class="top-uid">ID ${esc(String(S.uid))}</span>`;
+    } else tu.hidden = true;
+  }
 }
 function go(id){ tab=id; nav(); render(); window.scrollTo({top:0}); }
 function render(){
@@ -932,29 +1170,33 @@ function rProfile(){
     <div class="rb"><div class="rt">${esc(f)}</div></div>
     <button class="iconbtn" aria-label="Удалить факт" onclick="delFact(${i})">${ico('trash',17)}</button></div>`).join('');
   $('tab-profile').innerHTML = `
-    <section class="sec">
-      <div class="sec-h"><h2>Стиль общения</h2></div>
-      <div class="grp"><div class="pad stack">
-        <div class="chips">${styles}</div>
-        <textarea class="inp" id="sysPr" placeholder="Как ИИ должен с вами разговаривать?">${esc(p.system_prompt)}</textarea>
-      </div><button class="rowact" onclick="savePrompt()">Сохранить промпт</button></div>
-    </section>
-    <section class="sec">
-      <div class="sec-h"><h2>Что обо мне помнить</h2><span class="meta">${p.facts.length||''}</span></div>
-      <div class="grp">${facts || '<div class="empty">Расскажите о себе — бот будет учитывать это всегда.</div>'}
-        <div class="pad stack" style="border-top:1px solid var(--line)">
-          <textarea class="inp" id="factIn" placeholder="Например: живу в Хельсинки, люблю короткие ответы"></textarea>
-        </div>
-        <button class="rowact" onclick="addFact()">Запомнить</button>
+    <div class="dash-2 profile-grid">
+      <section class="sec">
+        <div class="sec-h"><h2>Стиль общения</h2></div>
+        <div class="grp"><div class="pad stack">
+          <div class="chips">${styles}</div>
+          <textarea class="inp" id="sysPr" aria-label="Системный промпт" placeholder="Как ИИ должен с вами разговаривать?">${esc(p.system_prompt)}</textarea>
+        </div><button class="rowact" onclick="savePrompt()">Сохранить промпт</button></div>
+      </section>
+      <div class="dash-col">
+        <section class="sec">
+          <div class="sec-h"><h2>Что обо мне помнить</h2><span class="meta">${p.facts.length||''}</span></div>
+          <div class="grp">${facts || '<div class="empty">Расскажите о себе: бот будет учитывать это всегда.</div>'}
+            <div class="pad stack" style="border-top:1px solid var(--line)">
+              <textarea class="inp" id="factIn" aria-label="Новый факт о себе" placeholder="Например: живу в Хельсинки, люблю короткие ответы"></textarea>
+            </div>
+            <button class="rowact" onclick="addFact()">Запомнить</button>
+          </div>
+        </section>
+        <section class="sec">
+          <div class="sec-h"><h2>Месячный бюджет</h2><span class="meta">USD</span></div>
+          <div class="grp"><div class="pad stack">
+            <input class="inp" inputmode="decimal" id="bud" aria-label="Месячный бюджет в долларах" value="${S.params.budget||''}" placeholder="0, без лимита">
+            <div class="hint">Бот остановится, когда лимит исчерпан.</div>
+          </div><button class="rowact" onclick="saveBudget()">Сохранить</button></div>
+        </section>
       </div>
-    </section>
-    <section class="sec">
-      <div class="sec-h"><h2>Месячный бюджет</h2><span class="meta">USD</span></div>
-      <div class="grp"><div class="pad stack">
-        <input class="inp" inputmode="decimal" id="bud" value="${S.params.budget||''}" placeholder="0 — без лимита">
-        <div class="hint">Бот остановится, когда лимит исчерпан.</div>
-      </div><button class="rowact" onclick="saveBudget()">Сохранить</button></div>
-    </section>`;
+    </div>`;
 }
 async function savePrompt(){ await save('profile',{system_prompt: $('sysPr').value}); toast('Промпт сохранён'); refresh(); }
 async function setStyle(n){ await save('profile',{style:n}); toast('Стиль: '+n); refresh(); }
@@ -985,12 +1227,18 @@ function rFuncs(){
   }).join('');
   const fmtChips = ['jpeg','png','pdf'].map(f=>
     `<button class="chip ${S.imgfmt===f?'on':''}" onclick="setImgFmt('${f}')">${f==='pdf'?'PDF':f.toUpperCase()}</button>`).join('');
+  const onCount = Object.values(S.settings).filter(Boolean).length;
   $('tab-funcs').innerHTML = `
-    <section class="sec"><div class="sec-h"><h2>Возможности</h2></div><div class="grp">${rows}</div></section>
-    <section class="sec"><div class="sec-h"><h2>Формат картинки ответа</h2><span class="meta">${S.imgfmt==='pdf'?'документ':'фото'}</span></div>
-      <div class="grp"><div class="pad stack"><div class="chips sm">${fmtChips}</div>
-        <p class="hint">JPEG и PNG приходят как фото, PDF — документом. Используется, когда включена «Ответ картинкой».</p>
-      </div></div></section>`;
+    <div class="dash-2 funcs-grid">
+      <section class="sec"><div class="sec-h"><h2>Возможности</h2><span class="meta">${onCount} из ${Object.keys(S.settings).length}</span></div>
+        <div class="grp grp-2col">${rows}</div></section>
+      <div class="dash-col">
+        <section class="sec"><div class="sec-h"><h2>Формат картинки ответа</h2><span class="meta">${S.imgfmt==='pdf'?'документ':'фото'}</span></div>
+          <div class="grp"><div class="pad stack"><div class="chips sm">${fmtChips}</div>
+            <p class="hint">JPEG и PNG приходят как фото, PDF приходит документом. Используется, когда включена «Ответ картинкой».</p>
+          </div></div></section>
+      </div>
+    </div>`;
 }
 async function setImgFmt(f){
   try{ await api('/api/imgfmt',{format:f}); S.imgfmt=f; rFuncs(); toast('Формат: '+f.toUpperCase()); }
@@ -1013,23 +1261,25 @@ function rKeys(){
       <div class="rb"><div class="rt">${esc(a.name)}</div><div class="rs one" title="${esc(a.base_url)}">${esc(a.base_url)} · ${esc(a.key_mask)}</div></div>
       <button class="iconbtn" aria-label="Удалить агрегатор" onclick="delAgg('${esc(a.name)}')">${ico('trash',17)}</button></div>`).join('');
   $('tab-keys').innerHTML = `
-    <section class="sec">
-      <div class="sec-h"><h2>API-ключи</h2><span class="meta">шифруются</span></div>
-      <div class="grp">${keyRows}</div>
-    </section>
-    <section class="sec">
-      <div class="sec-h"><h2>Свои агрегаторы</h2></div>
-      <div class="grp">
-        ${aggRows || '<div class="empty">DeepSeek, свой прокси, LM Studio — любой OpenAI-совместимый endpoint.</div>'}
-        <div class="pad stack" style="border-top:1px solid var(--line)">
-          <input class="inp" id="agName" placeholder="Имя (латиницей), напр. myapi">
-          <input class="inp" type="url" id="agUrl" placeholder="https://api.example.com/v1">
-          <input class="inp" type="password" id="agKey" placeholder="Ключ">
-          <button class="act" onclick="addAgg()">Добавить агрегатор</button>
+    <div class="dash-2 keys-grid">
+      <section class="sec">
+        <div class="sec-h"><h2>API-ключи</h2><span class="meta">шифруются</span></div>
+        <div class="grp">${keyRows}</div>
+      </section>
+      <section class="sec">
+        <div class="sec-h"><h2>Свои агрегаторы</h2></div>
+        <div class="grp">
+          ${aggRows || '<div class="empty">DeepSeek, свой прокси или LM Studio: подойдёт любой OpenAI-совместимый endpoint.</div>'}
+          <div class="pad stack" style="border-top:1px solid var(--line)">
+            <input class="inp" id="agName" aria-label="Имя агрегатора" placeholder="Имя (латиницей), напр. myapi">
+            <input class="inp" type="url" id="agUrl" aria-label="Адрес API агрегатора" placeholder="https://api.example.com/v1">
+            <input class="inp" type="password" id="agKey" aria-label="Ключ агрегатора" placeholder="Ключ">
+            <button class="act" onclick="addAgg()">Добавить агрегатор</button>
+          </div>
         </div>
-      </div>
-    </section>
-    <p class="hint" style="padding:0 4px">Ключ живёт у вас: чужие запросы его не тратят.</p>`;
+      </section>
+    </div>
+    <p class="hint keys-note">Ключ живёт у вас: чужие запросы его не тратят.</p>`;
 }
 async function addKey(p){
   const k = prompt('Вставьте ключ '+p+':'); if(!k) return;
@@ -1047,11 +1297,14 @@ let mq = '', mcat = 'all', mlimit = 50;
 const PROVLBL = {openrouter:'OpenRouter', openai:'OpenAI', anthropic:'Anthropic', gemini:'Gemini', groq:'Groq', ollama:'Ollama', opencode:'opencode'};
 
 function modelRow(m){
-  return `<div class="mrow" onclick="pick('${esc(m.slug)}')">
-    <button class="check ${compare.has(m.slug)?'on':''}" aria-label="Сравнить" onclick="event.stopPropagation();toggleCmp('${esc(m.slug)}')">${compare.has(m.slug)?ico('check',15):''}</button>
-    <div class="rb"><div class="rt">${m.cur?'<span class="cur-dot"></span>':''}${esc(m.name)}</div>
-      <div class="rs">${esc(caps(m.badges)||'текст')} · ${numCtx(m.context)} · ${fmtPrice(m)}</div></div>
-    ${m.cur?'<span class="tag">выбрана</span>':''}
+  const slug = esc(m.slug), inCmp = compare.has(m.slug);
+  return `<div class="mrow">
+    <button type="button" class="check ${inCmp?'on':''}" aria-label="${inCmp?'Убрать из сравнения':'Добавить в сравнение'}" aria-pressed="${inCmp}" onclick="toggleCmp('${slug}')">${inCmp?ico('check',15):''}</button>
+    <button type="button" class="mrow-pick" onclick="pick('${slug}')">
+      <span class="rb"><span class="rt">${m.cur?'<span class="cur-dot"></span>':''}${esc(m.name)}</span>
+        <span class="rs">${esc(caps(m.badges)||'текст')} · ${numCtx(m.context)} · ${fmtPrice(m)}</span></span>
+      ${m.cur?'<span class="tag">выбрана</span>':''}
+    </button>
   </div>`;
 }
 function mFiltered(){
@@ -1085,35 +1338,45 @@ function rModels(){
   });
   if(mcat!=='all' && !cats[mcat]) mcat='all';
 
-  let cmp = '';
-  if(compare.size){
-    const cards = [...compare].map(sl=>S.models.find(m=>m.slug===sl)).filter(Boolean).map(m=>`
-      <div class="cmpcard" onclick="toggleCmp('${esc(m.slug)}')">
-        <div class="cmpname">${esc(m.name)}</div>
-        <div class="rs">${esc(caps(m.badges)||'текст')}</div>
-        <div class="rs">контекст ${numCtx(m.context)}</div>
-        <div class="rs">${fmtPrice(m)} за 1M</div>
-      </div>`).join('');
-    cmp = `<section class="sec"><div class="sec-h"><h2>Сравнение</h2><span class="meta">${compare.size} из 3</span></div>
-      <div class="cmpgrid">${cards}</div></section>`;
-  }
-
-  const chips = [`<button class="chip ${mcat==='all'?'on':''}" onclick="setCat('all')">Все · ${usable.length}</button>`]
-    .concat(catNames.map(c=>`<button class="chip ${mcat===c?'on':''}" onclick="setCat('${esc(c)}')">${esc(PROVLBL[c]||c)} · ${cats[c]}</button>`))
+  const cmp = cmpHtml();
+  const chips = [`<button type="button" class="chip ${mcat==='all'?'on':''}" onclick="setCat('all')">Все · ${usable.length}</button>`]
+    .concat(catNames.map(c=>`<button type="button" class="chip ${mcat===c?'on':''}" onclick="setCat('${esc(c)}')">${esc(PROVLBL[c]||c)} · ${cats[c]}</button>`))
     .join('');
 
-  $('tab-models').innerHTML = cmp + `
-    <section class="sec">
-      <div class="sec-h"><h2>Доступные модели</h2><span class="meta" id="mCount"></span></div>
-      <div class="search">${ico('search',17)}<input class="inp" id="mSearch" value="${esc(mq)}" placeholder="Поиск по названию…" oninput="onModelSearch(this.value)"></div>
-      <div class="chips sm">${chips}</div>
-      <div class="grp" id="mList"></div>
-      <div style="margin-top:10px;text-align:center"><button class="ghost" id="mMore" onclick="mMore()">Показать ещё</button></div>
-      <p class="hint" style="padding:8px 4px 0">Нажмите на модель, чтобы выбрать. Квадратик слева — добавить в сравнение.</p>
-    </section>
-    ${other.length?`<section class="sec"><div class="sec-h"><h2>Нет ключа</h2><span class="meta">${other.length}</span></div>
+  $('tab-models').innerHTML = `
+    <div class="models-layout ${compare.size?'has-cmp':''}">
+      <div class="models-main">
+        <section class="sec">
+          <div class="sec-h"><h2>Доступные модели</h2><span class="meta" id="mCount"></span></div>
+          <div class="search">${ico('search',17)}<input class="inp" id="mSearch" aria-label="Поиск по моделям" value="${esc(mq)}" placeholder="Поиск по названию…" oninput="onModelSearch(this.value)"></div>
+          <div class="chips sm">${chips}</div>
+          <div class="grp mlist" id="mList"></div>
+          <div class="m-more"><button type="button" class="ghost" id="mMore" onclick="mMore()">Показать ещё</button></div>
+          <p class="hint m-hint">Нажмите на модель, чтобы выбрать. Квадратик слева добавляет модель в сравнение.</p>
+        </section>
+      </div>
+      <aside class="models-side" aria-label="Сравнение моделей">
+        <section class="sec">
+          <div class="sec-h"><h2>Сравнение</h2><span class="meta">${compare.size} из 3</span></div>
+          ${cmp}
+        </section>
+      </aside>
+    </div>
+    ${other.length?`<section class="sec" style="margin-top:24px"><div class="sec-h"><h2>Нет ключа</h2><span class="meta">${other.length}</span></div>
       <div class="grp"><div class="pad rs">${other.slice(0,30).map(m=>esc(m.name)).join(' · ')}${other.length>30?' …':''}</div></div></section>`:''}`;
   updateModelList();
+}
+function cmpHtml(){
+  if(!compare.size) return `<div class="cmp-empty"><span class="tile">${ico('cpu',17)}</span>
+    <div class="rb"><div class="rt">Пока ничего не выбрано</div><div class="rs">Отметьте до трёх моделей слева, и здесь появятся их характеристики рядом.</div></div></div>`;
+  const cards = [...compare].map(sl=>S.models.find(m=>m.slug===sl)).filter(Boolean).map(m=>`
+    <button type="button" class="cmpcard" onclick="toggleCmp('${esc(m.slug)}')" aria-label="Убрать ${esc(m.name)} из сравнения">
+      <span class="cmp-top"><span class="cmpname">${esc(m.name)}</span><span class="cmp-check">${ico('check',13)}</span></span>
+      <span class="rs">${esc(caps(m.badges)||'текст')}</span>
+      <span class="rs">контекст ${numCtx(m.context)}</span>
+      <span class="rs">${fmtPrice(m)} за 1M</span>
+    </button>`).join('');
+  return `<div class="cmp-list">${cards}</div><p class="hint cmp-hint">Нажмите на карточку, чтобы убрать модель из сравнения.</p>`;
 }
 function onModelSearch(v){ mq=v; mlimit=50; updateModelList(); }
 function setCat(c){ mcat=c; mlimit=50; rModels(); }
@@ -1137,29 +1400,29 @@ function balanceHtml(d){
   const orr = d.openrouter;
   if(orr && !orr.error){
     const pct = orr.total > 0 ? Math.max(0, Math.min(100, Math.round(orr.used / orr.total * 100))) : 0;
-    html += `<section class="sec"><div class="sec-h"><h2>OpenRouter</h2><span class="meta">остаток</span></div>
+    html += `<section class="sec balance-or"><div class="sec-h"><h2>OpenRouter</h2><span class="meta">остаток</span></div>
       <div class="grp"><div class="pad">
         <div class="big">${usd(orr.left)}</div>
         <div class="rs">куплено ${usd(orr.total)} · потрачено ${usd(orr.used)}</div>
         <div class="bar"><i style="width:${pct}%"></i></div>
       </div></div></section>`;
   } else if(orr && orr.error){
-    html += `<section class="sec"><div class="sec-h"><h2>OpenRouter</h2></div>
-      <div class="grp"><div class="pad rs">Баланс недоступен — проверьте ключ на вкладке «Ключи».</div></div></section>`;
+    html += `<section class="sec balance-or"><div class="sec-h"><h2>OpenRouter</h2></div>
+      <div class="grp"><div class="pad rs">Баланс недоступен. Проверьте ключ на вкладке «Ключи».</div></div></section>`;
   }
   const vrows = d.vendors.map(v=>`<div class="row">
       <div class="rb"><div class="rt">${esc(v.title)}</div><div class="rs">баланс API не отдаёт · траты через бота</div></div>
       <span class="vt">${usd(v.month)}</span></div>`);
   if(d.local) vrows.push(`<div class="row"><div class="rb"><div class="rt">Ollama</div><div class="rs">локальные модели</div></div><span class="tag">бесплатно</span></div>`);
-  if(vrows.length) html += `<section class="sec"><div class="sec-h"><h2>Другие ключи</h2><span class="meta">за месяц</span></div><div class="grp">${vrows.join('')}</div></section>`;
+  if(vrows.length) html += `<section class="sec balance-vendors"><div class="sec-h"><h2>Другие ключи</h2><span class="meta">за месяц</span></div><div class="grp">${vrows.join('')}</div></section>`;
 
   const m = d.model;
   if(!m){
-    html += `<div class="grp"><div class="empty">Модель не выбрана — выберите на вкладке «Модели».</div></div>`;
+    html += `<section class="sec balance-range"><div class="sec-h"><h2>Запас хода</h2></div><div class="grp"><div class="empty">Модель не выбрана. Выберите её на вкладке «Модели».</div></div></section>`;
   } else if(m.free){
-    html += `<section class="sec"><div class="sec-h"><h2>Запас хода</h2><span class="meta">${esc(m.name)}</span></div>
+    html += `<section class="sec balance-range"><div class="sec-h"><h2>Запас хода</h2><span class="meta">${esc(m.name)}</span></div>
       <div class="grp"><div class="pad"><div class="rt">${esc(m.name)}</div>
-      <div class="rs">баланс не расходует — ${esc(m.free_reason)}</div></div></div></section>`;
+      <div class="rs">баланс не расходует: ${esc(m.free_reason)}</div></div></div></section>`;
   } else {
     const left = orr && !orr.error ? orr.left : null;
     const stats = (left !== null && m.requests_left != null)
@@ -1167,8 +1430,8 @@ function balanceHtml(d){
           <div class="stat"><div class="statv">≈ ${Math.floor(m.requests_left).toLocaleString('ru-RU')}</div><div class="statl">запросов при вашем среднем</div></div>
           ${m.full_contexts_left != null ? `<div class="stat"><div class="statv">≈ ${Math.floor(m.full_contexts_left).toLocaleString('ru-RU')}</div><div class="statl">полных контекстов</div></div>` : ''}
         </div>`
-      : `<div class="hint">На сколько хватит — посчитаю, когда известен баланс: его отдаёт только OpenRouter.</div>`;
-    html += `<section class="sec"><div class="sec-h"><h2>Запас хода</h2><span class="meta">${esc(m.name)}</span></div>
+      : `<div class="hint">На сколько хватит, посчитаю, когда известен баланс: его отдаёт только OpenRouter.</div>`;
+    html += `<section class="sec balance-range"><div class="sec-h"><h2>Запас хода</h2><span class="meta">${esc(m.name)}</span></div>
       <div class="grp"><div class="pad stack">
         ${stats}
         <div>
@@ -1179,7 +1442,7 @@ function balanceHtml(d){
         </div>
       </div></div></section>`;
   }
-  return html;
+  return `<div class="balance-grid${orr?'':' no-or'}">${html}</div>`;
 }
 async function rBalance(){
   $('tab-balance').innerHTML = '<div class="grp"><div class="empty">Считаю…</div></div>';
@@ -1194,35 +1457,97 @@ async function rBalance(){
 }
 
 // ---------- Чат (веб) ----------
-let chats = [], curChat = null, chatMsgs = null, chatBusy = false;
-function scrollChat(){ try{ window.scrollTo({top: document.documentElement.scrollHeight}); }catch(e){} }
+let chats = [], curChat = null, chatMsgs = null, chatBusy = false, chatsLoaded = false;
+const mqWide = window.matchMedia ? window.matchMedia('(min-width: 60rem)') : null;
+const isWide = () => !!(mqWide && mqWide.matches);
+function scrollChat(){ const sc=$('chatScroll'); if(sc){ sc.scrollTop = sc.scrollHeight; return; } try{ window.scrollTo({top: document.documentElement.scrollHeight}); }catch(e){} }
 function bubble(m){ return `<div class="msg ${m.role==='user'?'me':'ai'}"><div class="bubble">${esc(m.content)}</div></div>`; }
+function bindChatInput(){
+  const ta = $('chatIn'); if(!ta) return;
+  ta.addEventListener('keydown', e=>{ if(e.key==='Enter' && !e.shiftKey){ e.preventDefault(); sendChat(); } });
+  ta.addEventListener('input', ()=>{ ta.style.height='auto'; ta.style.height=Math.min(ta.scrollHeight, 132)+'px'; });
+}
 function rChat(){
+  if(isWide()){
+    if(chatsLoaded){
+      drawChatLayout();
+      if(!curChat && chats.length) openChat(chats[0].id);
+      else if(curChat && chatMsgs===null) openChat(curChat.id);
+    } else {
+      $('tab-chat').innerHTML = '<div class="grp"><div class="empty">Загрузка…</div></div>';
+      loadChats();
+    }
+    return;
+  }
   if(curChat && chatMsgs){ drawChat(); return; }
+  if(chatsLoaded){ drawChatList(); return; }
   $('tab-chat').innerHTML = '<div class="grp"><div class="empty">Загрузка…</div></div>';
+  loadChats();
+}
+function loadChats(){
   api('/api/chats').then(r=>{
-    chats = r.chats || [];
+    chats = r.chats || []; chatsLoaded = true;
     if(tab!=='chat') return;
-    drawChatList();
+    if(isWide()){
+      drawChatLayout();
+      if(!curChat && chats.length) openChat(chats[0].id);
+      else if(curChat && chatMsgs===null) openChat(curChat.id);
+    } else drawChatList();
   }).catch(e=>{ if(tab==='chat') $('tab-chat').innerHTML = `<div class="grp"><div class="empty">${esc(e.message)}</div></div>`; });
 }
+function chatSideHtml(){
+  const rows = chats.map(c=>`<div class="chatrow ${curChat&&curChat.id===c.id?'cur':''}" data-chat-id="${c.id}" role="button" tabindex="0" onclick="openChat(${c.id})" onkeydown="if(event.target===this&&(event.key==='Enter'||event.key===' ')){event.preventDefault();openChat(${c.id})}">
+      <span class="tile">${ico('chat',16)}</span>
+      <div class="rb"><div class="rt">${esc(c.title)}</div><div class="rs">${esc((c.updated||'').slice(0,10)||'новый')}</div></div>
+      <button type="button" class="iconbtn chat-del" aria-label="Удалить чат" onclick="event.stopPropagation();delChat(${c.id})">${ico('trash',16)}</button>
+    </div>`).join('');
+  return `<aside class="chat-side" aria-label="Список чатов">
+      <div class="chat-side-head"><h2>Мои чаты</h2><span class="meta">${chats.length}</span></div>
+      <div class="chat-list">${rows || '<div class="empty">Пока пусто. Начните новый чат.</div>'}</div>
+      <div class="chat-side-foot"><button type="button" class="act" onclick="newChat()">${ico('plus',16)} Новый чат</button></div>
+    </aside>`;
+}
+function chatPaneHtml(){
+  if(!curChat || chatMsgs===null){
+    const hasChats = chats.length > 0;
+    return `<section class="chat-pane"><div class="chat-empty"><div class="chat-empty-box">
+      <span class="chat-empty-ico">${ico('chat',22)}</span>
+      <div class="rt">${hasChats ? 'Выберите чат' : 'Пока нет чатов'}</div>
+      <div class="rs">${hasChats ? 'История диалогов с ботом появится здесь. Можно начать новый чат.' : 'Начните новый чат кнопкой слева, и история диалога появится здесь.'}</div>
+    </div></div></section>`;
+  }
+  return `<section class="chat-pane">
+      <div class="chathead"><div class="ttl" id="chatTitle">${esc(curChat.title)}</div></div>
+      <div class="chat-scroll" id="chatScroll"><div class="msgs" id="msgs">${chatMsgs.map(bubble).join('') || '<div class="empty">Напишите первое сообщение.</div>'}</div></div>
+      <div class="composer">
+        <textarea class="inp" id="chatIn" rows="1" aria-label="Сообщение" placeholder="Сообщение…"></textarea>
+        <button type="button" class="sendbtn" id="sendBtn" onclick="sendChat()" aria-label="Отправить">${ico('send',20)}</button>
+      </div>
+    </section>`;
+}
+function drawChatLayout(){
+  $('tab-chat').innerHTML = `<div class="chat-layout">${chatSideHtml()}${chatPaneHtml()}</div>`;
+  bindChatInput();
+  scrollChat();
+}
 function drawChatList(){
-  const rows = chats.map(c=>`<div class="chatrow" onclick="openChat(${c.id})">
+  const rows = chats.map(c=>`<div class="chatrow" role="button" tabindex="0" onclick="openChat(${c.id})" onkeydown="if(event.target===this&&(event.key==='Enter'||event.key===' ')){event.preventDefault();openChat(${c.id})}">
       <span class="tile">${ico('chat',16)}</span>
       <div class="rb"><div class="rt">${esc(c.title)}</div><div class="rs">${esc((c.updated||'').slice(0,10))}</div></div>
-      <button class="iconbtn" aria-label="Удалить чат" onclick="event.stopPropagation();delChat(${c.id})">${ico('trash',17)}</button>
+      <button type="button" class="iconbtn" aria-label="Удалить чат" onclick="event.stopPropagation();delChat(${c.id})">${ico('trash',17)}</button>
     </div>`).join('');
   $('tab-chat').innerHTML = `
     <section class="sec">
       <div class="sec-h"><h2>Мои чаты</h2><span class="meta">${chats.length}</span></div>
-      <div class="grp">${rows || '<div class="empty">Пока пусто — начните новый чат.</div>'}</div>
-      <div style="margin-top:12px"><button class="act" onclick="newChat()">${ico('plus',16)} Новый чат</button></div>
+      <div class="grp">${rows || '<div class="empty">Пока пусто. Начните новый чат.</div>'}</div>
+      <div style="margin-top:12px"><button type="button" class="act" onclick="newChat()">${ico('plus',16)} Новый чат</button></div>
     </section>`;
 }
 async function newChat(){
   try{
     const r = await api('/api/chat/new');
     chats.unshift({id:r.id, title:r.title||'Новый чат', updated:''});
+    chatsLoaded = true;
     openChat(r.id);
   }catch(e){ toast(e.message); }
 }
@@ -1231,39 +1556,42 @@ async function openChat(id){
     const r = await api('/api/chat/messages',{id});
     curChat = chats.find(c=>c.id===id) || {id, title:'Чат'};
     chatMsgs = r.messages || [];
-    drawChat();
+    if(isWide() && tab==='chat') drawChatLayout(); else drawChat();
   }catch(e){ toast(e.message); }
 }
 function drawChat(){
   $('tab-chat').innerHTML = `
     <div class="chathead">
-      <button class="iconbtn" onclick="backChats()" aria-label="К списку чатов">${ico('back',22)}</button>
+      <button type="button" class="iconbtn" onclick="backChats()" aria-label="К списку чатов">${ico('back',22)}</button>
       <div class="ttl" id="chatTitle">${esc(curChat.title)}</div>
-      <button class="iconbtn" onclick="newChat()" aria-label="Новый чат">${ico('plus',22)}</button>
+      <button type="button" class="iconbtn" onclick="newChat()" aria-label="Новый чат">${ico('plus',22)}</button>
     </div>
     <div class="msgs" id="msgs">${chatMsgs.map(bubble).join('') || '<div class="empty">Напишите первое сообщение.</div>'}</div>
     <div class="composer">
-      <textarea class="inp" id="chatIn" rows="1" placeholder="Сообщение…"></textarea>
-      <button class="sendbtn" id="sendBtn" onclick="sendChat()" aria-label="Отправить">${ico('send',20)}</button>
+      <textarea class="inp" id="chatIn" rows="1" aria-label="Сообщение" placeholder="Сообщение…"></textarea>
+      <button type="button" class="sendbtn" id="sendBtn" onclick="sendChat()" aria-label="Отправить">${ico('send',20)}</button>
     </div>`;
-  const ta = $('chatIn');
-  ta.addEventListener('keydown', e=>{ if(e.key==='Enter' && !e.shiftKey){ e.preventDefault(); sendChat(); } });
+  bindChatInput();
   scrollChat();
 }
-function backChats(){ curChat=null; chatMsgs=null; drawChatList(); }
+function backChats(){ curChat=null; chatMsgs=null; if(isWide()) drawChatLayout(); else drawChatList(); }
 async function delChat(id){
   if(!confirm('Удалить чат?')) return;
   try{
     await api('/api/chat/delete',{id});
     chats = chats.filter(c=>c.id!==id);
-    if(curChat && curChat.id===id){ curChat=null; chatMsgs=null; }
-    drawChatList();
+    const removedCur = curChat && curChat.id===id;
+    if(removedCur){ curChat=null; chatMsgs=null; }
+    if(isWide()){
+      drawChatLayout();
+      if(removedCur && chats.length) openChat(chats[0].id);
+    } else drawChatList();
   }catch(e){ toast(e.message); }
 }
 async function sendChat(){
   if(chatBusy || !curChat) return;
   const ta = $('chatIn'); const text = (ta.value||'').trim(); if(!text) return;
-  chatBusy = true; ta.value=''; ta.disabled=true; $('sendBtn').disabled=true;
+  chatBusy = true; ta.value=''; ta.style.height=''; ta.disabled=true; $('sendBtn').disabled=true;
   const box = $('msgs');
   if(box.querySelector('.empty')) box.innerHTML='';
   box.insertAdjacentHTML('beforeend', `<div class="msg me" id="uLast"><div class="bubble">${esc(text)}</div></div>`);
@@ -1278,6 +1606,7 @@ async function sendChat(){
       curChat.title = r.title;
       const tt=$('chatTitle'); if(tt) tt.textContent = r.title;
       const c = chats.find(x=>x.id===curChat.id); if(c) c.title = r.title;
+      const row = document.querySelector(`.chatrow[data-chat-id="${curChat.id}"] .rt`); if(row) row.textContent = r.title;
     }
   }catch(e){
     const t=$('typing'); if(t) t.remove();
@@ -1286,6 +1615,10 @@ async function sendChat(){
   }finally{
     chatBusy=false; ta.disabled=false; $('sendBtn').disabled=false; ta.focus(); scrollChat();
   }
+}
+if(mqWide){
+  const onWide = () => { if(tab==='chat' && S) rChat(); };
+  if(mqWide.addEventListener) mqWide.addEventListener('change', onWide); else if(mqWide.addListener) mqWide.addListener(onWide);
 }
 
 // ---------- Люди (владелец) ----------
@@ -1301,14 +1634,16 @@ function rUsers(){
     ? S.invites.map(c=>`<button class="inv" onclick="copyInv('${esc(c)}')">${esc(c)}${ico('copy',14)}</button>`).join('')
     : '<div class="empty">Свободных кодов нет</div>';
   $('tab-users').innerHTML = `
-    <section class="sec"><div class="sec-h"><h2>Белый список</h2><span class="meta">${S.users.length}</span></div>
-      <div class="grp">${rows}</div></section>
-    <section class="sec"><div class="sec-h"><h2>Инвайт-коды</h2></div>
-      <div class="grp"><div class="pad stack">
-        <div class="invs">${inv}</div>
-        <div class="hint">Один код — один человек: друг пишет боту <span class="mono">/start КОД</span></div>
-        <button class="act" onclick="mkInvite()">Создать код</button>
-      </div></div></section>`;
+    <div class="dash-2 users-grid">
+      <section class="sec"><div class="sec-h"><h2>Белый список</h2><span class="meta">${S.users.length}</span></div>
+        <div class="grp">${rows}</div></section>
+      <section class="sec"><div class="sec-h"><h2>Инвайт-коды</h2></div>
+        <div class="grp"><div class="pad stack">
+          <div class="invs">${inv}</div>
+          <div class="hint">Один код рассчитан на одного человека: друг пишет боту <span class="mono">/start КОД</span></div>
+          <button class="act" onclick="mkInvite()">Создать код</button>
+        </div></div></section>
+    </div>`;
 }
 function copyInv(c){ try{ navigator.clipboard.writeText(c); toast('Код скопирован'); }catch(e){ toast(c); } }
 async function mkInvite(){ try{ const r=await api('/api/invite'); toast('Код: '+r.code); refresh(); }catch(e){toast(e.message);} }
@@ -1335,7 +1670,7 @@ async function loginStart(){
       body: JSON.stringify({tg_id: Number(idv)})});
     const j = await r.json().catch(()=>({}));
     if(!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
-    $('loginStatus').textContent = 'Подтвердите вход в Telegram-боте — нажмите «Подтвердить» в сообщении.';
+    $('loginStatus').textContent = 'Подтвердите вход в Telegram-боте: нажмите «Подтвердить» в сообщении.';
     pollLogin(j.id);
   }catch(e){ $('loginStatus').textContent = e.message; }
 }
@@ -1353,7 +1688,7 @@ function pollLogin(id){
       } else if(j.status === 'no'){
         clearInterval(loginTimer); $('loginStatus').textContent = 'Вход отклонён в Telegram.';
       } else if(j.status === 'expired'){
-        clearInterval(loginTimer); $('loginStatus').textContent = 'Запрос устарел — попробуйте снова.';
+        clearInterval(loginTimer); $('loginStatus').textContent = 'Запрос устарел. Попробуйте снова.';
       }
     }catch(e){}
   }, 1500);
@@ -1372,6 +1707,7 @@ async function refresh(){
     return;
   }
   $('login').hidden = true;
+  if(S.theme) myTheme = S.theme;
   applyTheme();
   $('app').hidden = false;
   if(S.needs_onboarding){ startWizard(); return; }
@@ -1386,7 +1722,7 @@ function step(){
   $('wdots').innerHTML = [0,1,2].map(i=>`<i class="${i<=wStep?'on':''}"></i>`).join('');
   const T = [
     ['Шаг 1 из 3 · Ключ','Добавьте свой API-ключ',
-      'Ключ — только ваш: никто другой его не тратит. Бесплатный Groq (console.groq.com) — самый быстрый путь.',
+      'Ключ только ваш: никто другой его не тратит. Бесплатный Groq (console.groq.com) поможет начать быстрее всего.',
       `<div class="stack">
         <select class="inp" id="wProv">
           <option value="groq">Groq (бесплатный ключ)</option><option value="openrouter">OpenRouter</option>
@@ -1397,7 +1733,7 @@ function step(){
       'Каталог построен из вашего ключа. Модель можно сменить в любой момент.',
       `<div class="grp" id="wModels"></div>`],
     ['Шаг 3 из 3 · Готово','Всё настроено',
-      'Профиль, функции, баланс — всё в этой панели. Пишите боту в чат как обычно.',
+      'Профиль, функции и баланс собраны в этой панели. Пишите боту в чат как обычно.',
       `<button class="act" onclick="endWizard()">Начать общение</button>`],
   ][wStep];
   $('wStep').textContent = T[0]; $('wTitle').textContent = T[1]; $('wHint').textContent = T[2]; $('wBody').innerHTML = T[3];
@@ -1407,7 +1743,7 @@ function step(){
       `<div class="mrow" onclick="wModel('${esc(m.slug)}')">
         <div class="rb"><div class="rt">${esc(m.name)}</div><div class="rs">${esc(caps(m.badges))}</div></div>
         <span class="lnk">Выбрать</span></div>`).join('')
-      || '<div class="empty">Модели появятся через несколько секунд — обновите.</div><div class="pad"><button class="ghost" onclick="refresh()">Обновить</button></div>';
+      || '<div class="empty">Модели появятся через несколько секунд. Обновите список.</div><div class="pad"><button type="button" class="ghost" onclick="refresh()">Обновить</button></div>';
   }
 }
 async function wKey(){
