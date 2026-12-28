@@ -14,6 +14,7 @@ from ..config import Settings
 from ..db import repo
 from ..services import chat_service, stt
 from ..services.stt import SttError
+from ..services.urlfetch import extract_first_url, fetch_page
 
 router = Router(name="chat")
 
@@ -111,7 +112,31 @@ async def on_continue(cb: CallbackQuery, session: AsyncSession, catalog: Catalog
 @router.message(F.text)
 async def on_text(message: Message, session: AsyncSession, catalog: CatalogStore,
                   providers: dict, cfg: Settings, uid: int):
+    text = message.text or ""
+    url = extract_first_url(text)
+    if url:
+        # ссылка в обычном сообщении = то же, что /url
+        status = await message.answer("🔗 Открываю страницу…")
+        try:
+            content = await fetch_page(url, limit=40_000)
+        except ValueError as e:
+            await status.edit_text(f"⚠️ {e}")
+            return
+        except Exception as e:  # noqa: BLE001
+            await status.edit_text(f"⚠️ Страница не открылась: {e.__class__.__name__}")
+            return
+        if not content.strip():
+            await status.edit_text("⚠️ На странице не нашёл текста.")
+            return
+        await status.delete()
+        rest = text.replace(url, "", 1).strip()
+        prompt = f"🔗 {url}: {rest}" if rest else f"🔗 {url}: перескажи страницу по пунктам"
+        await chat_service.answer(
+            message, uid=uid, text=prompt, context_extra=content,
+            cfg=cfg, catalog=catalog, providers=providers, session=session,
+        )
+        return
     await chat_service.answer(
-        message, uid=uid, text=message.text or "",
+        message, uid=uid, text=text,
         cfg=cfg, catalog=catalog, providers=providers, session=session,
     )

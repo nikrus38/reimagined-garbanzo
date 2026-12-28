@@ -48,6 +48,19 @@ WEB_SEARCH_TOOL = {
     },
 }
 
+FETCH_URL_TOOL = {
+    "name": "fetch_url",
+    "description": (
+        "Открыть страницу по URL и вернуть её текст. Вызывай, когда пользователь дал ссылку "
+        "или нужно прочитать страницу по адресу из результатов поиска."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {"url": {"type": "string", "description": "URL страницы"}},
+        "required": ["url"],
+    },
+}
+
 
 @dataclass
 class ChatRequest:

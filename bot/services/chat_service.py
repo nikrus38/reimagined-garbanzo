@@ -27,10 +27,11 @@ from ..catalog.store import CatalogStore
 from ..config import Settings
 from ..db import repo
 from ..providers.base import (
-    WEB_SEARCH_TOOL, ChatMessage, ChatRequest, LLMProvider, Part, ProviderError,
+    FETCH_URL_TOOL, WEB_SEARCH_TOOL, ChatMessage, ChatRequest, LLMProvider, Part, ProviderError,
 )
 from ..utils.telegram import send_long
 from .cost import cost_usd
+from .urlfetch import fetch_page
 from .websearch import format_results, web_search
 
 log = logging.getLogger(__name__)
@@ -41,6 +42,7 @@ THINK_FRAMES = ("⏳ Думаю", "⏳ Думаю.", "⏳ Думаю..", "⏳ Д
 RETRY_PAUSE_S = 3
 COMPACT_KEEP = 8      # сколько последних сообщений остаются вербbatim
 SEARCH_BUDGET = 2     # максимум поисков на один ответ
+FETCH_BUDGET = 2      # максимум открытий страниц на один ответ
 
 RETRIABLE_MARKERS = (
     "429", "rate limit", "rate_limit", "ratelimit", "overloaded",
@@ -282,8 +284,9 @@ async def answer(
     # --- сборка контекста ---
     msgs = _build_messages(s, history_rows, text, image_b64, mime, context_extra, summary)
 
-    tools = [WEB_SEARCH_TOOL] if s["web_auto"] else None
+    tools = [WEB_SEARCH_TOOL, FETCH_URL_TOOL] if s["web_auto"] else None
     search_budget = SEARCH_BUDGET
+    fetch_budget = FETCH_BUDGET
 
     # --- генерация (анимация + кнопка «Стоп») ---
     prefix = f"{extra_note} " if extra_note else ""
@@ -298,8 +301,6 @@ async def answer(
     in_tok = out_tok = 0
     tried: list[str] = []
     last_err: Exception | None = None
-    tools = [WEB_SEARCH_TOOL] if s["web_auto"] else None
-    search_budget = SEARCH_BUDGET
     # провайдеры, чей стрим не разбирает tool-call дельты: авто-инструмент -> нестрим
     tool_no_stream = ("anthropic", "gemini")
     want_stream = False
@@ -317,7 +318,7 @@ async def answer(
                     temperature=s["temperature"],
                     top_p=(s["top_p"] if s.get("top_p") and s["top_p"] != 1.0 else None),
                     max_tokens=s["max_tokens"] or None,
-                    tools=tools if search_budget > 0 else None,
+                    tools=tools if (search_budget > 0 or fetch_budget > 0) else None,
                 )
                 want_stream = (
                     s["streaming"] and provider.supports_stream
@@ -337,25 +338,48 @@ async def answer(
                             buf, tcs = result.text, result.tool_calls
                         in_tok += call_in
                         out_tok += call_out
-                        if not (tools and tcs and search_budget > 0):
+                        if not (tools and tcs and (search_budget > 0 or fetch_budget > 0)):
                             break
                         tc = tcs[0]
-                        query = str(tc.args.get("query", "")).strip()
-                        if not query:
-                            break
-                        await _stop_thinking(stop_anim, anim)
-                        with contextlib.suppress(TelegramBadRequest):
-                            await status.edit_text(
-                                f"🔍 Ищу: {query[:60]}…", reply_markup=_stop_kb()
-                            )
-                        try:
-                            results = await web_search(cfg, query, 5, owner=uid == cfg.owner_id)
-                        except Exception as e:  # noqa: BLE001
-                            log.warning("web_search упал: %s", e.__class__.__name__)
-                            results = []
-                        result_text = format_results(results) or "(поиск не дал результатов)"
-                        search_budget -= 1
-                        call_id = tc.id or f"{tc.name}:{search_budget}"
+                        result_text = ""
+                        if tc.name == "fetch_url":
+                            if fetch_budget <= 0:
+                                break
+                            url = str(tc.args.get("url", "")).strip()
+                            if not url:
+                                break
+                            await _stop_thinking(stop_anim, anim)
+                            with contextlib.suppress(TelegramBadRequest):
+                                await status.edit_text(
+                                    f"🔗 Открываю: {url[:60]}…", reply_markup=_stop_kb()
+                                )
+                            try:
+                                content = await fetch_page(url, limit=40_000)
+                                result_text = content or "(на странице нет текста)"
+                            except Exception as e:  # noqa: BLE001
+                                log.warning("fetch_url упал: %s", e.__class__.__name__)
+                                result_text = f"не удалось открыть: {e.__class__.__name__}"
+                            fetch_budget -= 1
+                            call_id = tc.id or f"fetch_url:{fetch_budget}"
+                        else:
+                            if search_budget <= 0:
+                                break
+                            query = str(tc.args.get("query", "")).strip()
+                            if not query:
+                                break
+                            await _stop_thinking(stop_anim, anim)
+                            with contextlib.suppress(TelegramBadRequest):
+                                await status.edit_text(
+                                    f"🔍 Ищу: {query[:60]}…", reply_markup=_stop_kb()
+                                )
+                            try:
+                                results = await web_search(cfg, query, 5, owner=uid == cfg.owner_id)
+                            except Exception as e:  # noqa: BLE001
+                                log.warning("web_search упал: %s", e.__class__.__name__)
+                                results = []
+                            result_text = format_results(results) or "(поиск не дал результатов)"
+                            search_budget -= 1
+                            call_id = tc.id or f"{tc.name}:{search_budget}"
                         current_msgs = current_msgs + [
                             ChatMessage("tool_call", [], tool_id=call_id, tool_name=tc.name,
                                         tool_args=json.dumps(tc.args, ensure_ascii=False)),
@@ -367,7 +391,7 @@ async def answer(
                             temperature=s["temperature"],
                             top_p=(s["top_p"] if s.get("top_p") and s["top_p"] != 1.0 else None),
                             max_tokens=s["max_tokens"] or None,
-                            tools=tools if search_budget > 0 else None,
+                            tools=tools if (search_budget > 0 or fetch_budget > 0) else None,
                         )
                     answered = True
                     model = cand

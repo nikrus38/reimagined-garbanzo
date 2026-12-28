@@ -4,7 +4,6 @@ import base64
 import io
 from pathlib import Path
 
-import httpx
 from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandObject
 from aiogram.types import BufferedInputFile, Message
@@ -15,9 +14,8 @@ from ..config import Settings
 from ..db import repo
 from ..providers.base import LLMProvider, ProviderError
 from ..services import chat_service
+from ..services.urlfetch import fetch_page
 from ..services.websearch import format_results, web_search
-from ..utils.urlguard import safe_get
-from ..utils.webtext import html_to_text
 
 router = Router(name="media")
 
@@ -89,10 +87,8 @@ async def cmd_url(message: Message, command: CommandObject, session: AsyncSessio
         return
     status = await message.answer("🔗 Открываю страницу…")
     try:
-        # SSRF fix: safe_get проверяет хост и каждый redirect-хоп
-        resp = await safe_get(url, timeout=20)
-        resp.raise_for_status()
-        content = html_to_text(resp.text, limit=MAX_URL_CHARS)
+        # SSRF fix: fetch_page внутри ходит через safe_get (хост и redirect-хопы)
+        content = await fetch_page(url, limit=MAX_URL_CHARS)
     except ValueError as e:
         await status.edit_text(f"⚠️ {e}")
         return
