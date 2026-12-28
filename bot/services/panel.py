@@ -458,7 +458,7 @@ svg{display:block;flex:0 0 auto}
   background:color-mix(in srgb,var(--bg) 86%,transparent);
   backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
 .top h1{font-size:19px;font-weight:650;letter-spacing:-.01em;text-wrap:balance}
-.iconbtn{width:40px;height:40px;display:grid;place-items:center;border:0;background:transparent;
+.iconbtn{width:44px;height:44px;display:grid;place-items:center;border:0;background:transparent;
   color:var(--tx2);border-radius:12px;flex:0 0 auto}
 .iconbtn:active{background:var(--surface2);color:var(--tx)}
 main{max-width:600px;margin:0 auto;padding:4px 16px 16px}
@@ -475,20 +475,24 @@ main{max-width:600px;margin:0 auto;padding:4px 16px 16px}
 .rb{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
 .rt{font-size:15px;line-height:1.32;overflow-wrap:anywhere}
 .rs{font-size:12.5px;color:var(--tx2);line-height:1.38;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.rs.one{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tile{flex:0 0 auto;width:30px;height:30px;border-radius:9px;background:var(--surface2);
   display:grid;place-items:center;color:var(--tx2)}
 .tile.txt{font-size:11.5px;font-weight:700;letter-spacing:.02em}
-.sw{flex:0 0 auto;width:46px;height:28px;border-radius:99px;background:var(--trk-off);
+.sw{flex:0 0 auto;width:48px;height:30px;border-radius:99px;background:var(--trk-off);
   border:1px solid transparent;position:relative;padding:0;transition:background-color .18s ease}
 html[data-theme="light"] .sw{border-color:var(--line2)}
-.sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;
+.sw::after{content:"";position:absolute;top:2px;left:3px;width:24px;height:24px;border-radius:50%;
   background:var(--thumb-off);transition:transform .18s cubic-bezier(.3,.7,.4,1),background-color .18s ease}
 .sw.on{background:var(--acc);border-color:transparent}
-.sw.on::after{transform:translateX(18px);background:var(--acc-tx)}
+.sw.on::after{transform:translateX(16px);background:var(--acc-tx)}
 .act{display:flex;width:100%;align-items:center;justify-content:center;gap:8px;min-height:46px;
   background:var(--acc);color:var(--acc-tx);border:0;border-radius:12px;font-size:15px;font-weight:600;
   transition:transform .12s ease,opacity .12s ease}
 .act:active{transform:scale(.985);opacity:.9}
+.rowact{display:block;width:100%;border:0;border-top:1px solid var(--line);background:none;
+  color:var(--acc);font-size:15px;font-weight:600;padding:13px 14px;text-align:center}
+.rowact:active{background:var(--surface2)}
 .ghost{display:inline-flex;align-items:center;gap:6px;min-height:38px;padding:0 12px;border-radius:10px;
   background:var(--surface2);border:1px solid var(--line);color:var(--tx);font-size:13.5px;font-weight:500;flex:0 0 auto}
 .ghost:active{opacity:.8}
@@ -513,7 +517,8 @@ select.inp{appearance:none;background-image:linear-gradient(45deg,transparent 50
   display:flex;flex-direction:column;gap:3px;text-align:left;cursor:pointer}
 .cmpname{font-size:13px;font-weight:600;line-height:1.25;overflow-wrap:anywhere}
 .check{flex:0 0 auto;width:28px;height:28px;border-radius:9px;border:1.5px solid var(--line2);
-  display:grid;place-items:center;background:transparent;color:var(--acc);padding:0}
+  display:grid;place-items:center;background:transparent;color:var(--acc);padding:0;position:relative}
+.check::after{content:"";position:absolute;inset:-8px}
 .check.on{background:var(--acc-soft);border-color:var(--acc)}
 .cur-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--ok);
   margin-right:7px;vertical-align:1px}
@@ -536,9 +541,11 @@ select.inp{appearance:none;background-image:linear-gradient(45deg,transparent 50
 nav{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;justify-content:space-around;gap:2px;
   padding:6px 8px calc(6px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line)}
 nav button{flex:1 1 0;min-width:0;background:none;border:0;color:var(--tx3);display:flex;flex-direction:column;
-  align-items:center;gap:3px;padding:6px 2px 4px;font-size:10.5px;font-weight:500;border-radius:10px;
+  align-items:center;gap:3px;padding:6px 2px 4px;font-size:11px;font-weight:500;border-radius:10px;
   transition:color .15s ease;white-space:nowrap}
 nav button.cur{color:var(--acc)}
+@keyframes secin{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+main>section:not([hidden]){animation:secin .18s ease-out}
 #wizard{position:fixed;inset:0;z-index:20;background:var(--bg);display:none;flex-direction:column;
   padding:28px 20px calc(20px + env(safe-area-inset-bottom));max-width:560px;margin:0 auto;overflow:auto}
 .wdots{display:flex;gap:6px;margin-bottom:18px}
@@ -616,7 +623,7 @@ const TABS = [
 const CAPW = {'👁':'фото','🔍':'ocr','🎨':'картинки','🎙':'аудио','🔊':'озвучка','🔧':'инструменты','🧠':'рассуждения','⚡':'стрим','💬':'текст'};
 function caps(b){ const out=[]; for(const ch of String(b||'')) if(CAPW[ch]) out.push(CAPW[ch]); return out.join(' · '); }
 function numCtx(c){ if(!c) return '—'; return c>=1000 ? Math.round(c/1000)+'k' : String(c); }
-function fmtPrice(m){ return (m.in||m.out) ? `$${(+m.in).toFixed(2)} / $${(+m.out).toFixed(2)}` : 'бесплатно'; }
+function fmtPrice(m){ return (m.in||m.out) ? `$${(+m.in).toFixed(2)}/$${(+m.out).toFixed(2)}` : 'бесплатно'; }
 
 function toast(t){ const el=$('toast'); el.textContent=t; el.classList.add('show');
   clearTimeout(el._t); el._t=setTimeout(()=>el.classList.remove('show'), 2400); }
@@ -670,16 +677,15 @@ function rProfile(){
       <div class="grp"><div class="pad stack">
         <div class="chips">${styles}</div>
         <textarea class="inp" id="sysPr" placeholder="Как ИИ должен с вами разговаривать?">${esc(p.system_prompt)}</textarea>
-        <button class="act" onclick="savePrompt()">Сохранить промпт</button>
-      </div></div>
+      </div><button class="rowact" onclick="savePrompt()">Сохранить промпт</button></div>
     </section>
     <section class="sec">
       <div class="sec-h"><h2>Что обо мне помнить</h2><span class="meta">${p.facts.length||''}</span></div>
       <div class="grp">${facts || '<div class="empty">Расскажите о себе — бот будет учитывать это всегда.</div>'}
         <div class="pad stack" style="border-top:1px solid var(--line)">
           <textarea class="inp" id="factIn" placeholder="Например: живу в Хельсинки, люблю короткие ответы"></textarea>
-          <button class="act" onclick="addFact()">Запомнить</button>
         </div>
+        <button class="rowact" onclick="addFact()">Запомнить</button>
       </div>
     </section>
     <section class="sec">
@@ -687,8 +693,7 @@ function rProfile(){
       <div class="grp"><div class="pad stack">
         <input class="inp" inputmode="decimal" id="bud" value="${S.params.budget||''}" placeholder="0 — без лимита">
         <div class="hint">Бот остановится, когда лимит исчерпан.</div>
-        <button class="act" onclick="saveBudget()">Сохранить</button>
-      </div></div>
+      </div><button class="rowact" onclick="saveBudget()">Сохранить</button></div>
     </section>`;
 }
 async function savePrompt(){ await save('profile',{system_prompt: $('sysPr').value}); toast('Промпт сохранён'); refresh(); }
@@ -708,7 +713,7 @@ const FEAT = {
   markdown:['type','Markdown','Форматирование ответов'],
   memory:['book','Память диалога','Контекст последних сообщений'],
   auto_route:['shuffle','Автовыбор модели','Подмена под задачу: фото → vision-модель'],
-  web_auto:['globe','Автопоиск','Модель сама ищет в интернете'],
+  web_auto:['globe','Автопоиск','Поиск и чтение ссылок'],
 };
 function rFuncs(){
   const rows = Object.entries(S.settings).map(([k,v])=>{
@@ -733,7 +738,7 @@ function rKeys(){
          :`<button class="ghost" onclick="addKey('${esc(p)}')">${ico('plus',15)} Добавить</button>`}</div>`;
   }).join('');
   const aggRows = S.aggs.map(a=>`<div class="row"><span class="tile">${ico('link',16)}</span>
-      <div class="rb"><div class="rt">${esc(a.name)}</div><div class="rs">${esc(a.base_url)} · ${esc(a.key_mask)}</div></div>
+      <div class="rb"><div class="rt">${esc(a.name)}</div><div class="rs one" title="${esc(a.base_url)}">${esc(a.base_url)} · ${esc(a.key_mask)}</div></div>
       <button class="iconbtn" aria-label="Удалить агрегатор" onclick="delAgg('${esc(a.name)}')">${ico('trash',17)}</button></div>`).join('');
   $('tab-keys').innerHTML = `
     <section class="sec">
@@ -784,7 +789,7 @@ function rModels(){
         <div class="cmpname">${esc(m.name)}</div>
         <div class="rs">${esc(caps(m.badges)||'текст')}</div>
         <div class="rs">контекст ${numCtx(m.context)}</div>
-        <div class="rs">${fmtPrice(m)} / 1M</div>
+        <div class="rs">${fmtPrice(m)} за 1M</div>
       </div>`).join('');
     cmp = `<section class="sec"><div class="sec-h"><h2>Сравнение</h2><span class="meta">${compare.size} из 3</span></div>
       <div class="cmpgrid">${cards}</div></section>`;
@@ -812,8 +817,9 @@ async function pick(slug){
 async function rBalance(){
   $('tab-balance').innerHTML = '<div class="grp"><div class="empty">Считаю…</div></div>';
   try{ const r = await api('/api/balance');
+    const clean = r.text.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu,'').replace(/\n{3,}/g,'\n\n').trim();
     $('tab-balance').innerHTML = `<section class="sec"><div class="sec-h"><h2>Баланс и запас хода</h2></div>
-      <div class="grp"><div class="pad"><div class="prose">${esc(r.text)}</div></div></div></section>`;
+      <div class="grp"><div class="pad"><div class="prose">${esc(clean)}</div></div></div></section>`;
   }catch(e){ $('tab-balance').innerHTML = `<div class="grp"><div class="empty">${esc(e.message)}</div></div>`; }
 }
 
